@@ -24,7 +24,6 @@ import javax.annotation.Nullable;
 
 import com.diffplug.spotless.Provisioner;
 
-import dev.equo.solstice.NestedJars;
 import dev.equo.solstice.p2.CacheLocations;
 import dev.equo.solstice.p2.P2ClientCache;
 import dev.equo.solstice.p2.P2Model;
@@ -79,10 +78,8 @@ public interface P2Provisioner {
 					mavenDeps.addAll(query.getJarsOnMavenCentral());
 					classpath.addAll(mavenProvisioner.provisionWithTransitives(false, mavenDeps));
 					classpath.addAll(query.getJarsNotOnMavenCentral());
-					for (var nested : NestedJars.inFiles(query.getJarsNotOnMavenCentral()).extractAllNestedJars()) {
-						classpath.add(nested.getValue());
-					}
-					return classpath;
+					// Maven Central bundles can contain Bundle-ClassPath jars too (e.g. JDT's jdimodel.jar).
+					return NestedJarClasspath.complete(classpath);
 				} catch (Exception e) {
 					throw new IOException("Failed to provision P2 dependencies", e);
 				}

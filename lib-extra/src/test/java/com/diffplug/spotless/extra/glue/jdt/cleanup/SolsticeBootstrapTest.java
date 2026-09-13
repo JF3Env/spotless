@@ -41,6 +41,24 @@ class SolsticeBootstrapTest {
 	Path temporary;
 
 	@Test
+	void nestedJarValidationUsesTheCompleteCacheOnTheActualClasspath() {
+		File fallback = temporary.resolve("default-cache").toFile();
+		File actual = temporary.resolve("maven cache with spaces ç").toFile();
+		var classpath = List.of(new File(fallback, "first.jar"), new File(actual, "first.jar"), new File(actual, "second.jar"));
+		assertThat(SolsticeBootstrap.nestedJarCacheDirectory(classpath, List.of("first.jar", "second.jar"), fallback))
+				.isEqualTo(actual);
+	}
+
+	@Test
+	void partialCachesDoNotReplaceTheValidationDirectory() {
+		File fallback = temporary.resolve("default-cache").toFile();
+		var classpath = List.of(temporary.resolve("first-cache/first.jar").toFile(), temporary.resolve("second-cache/second.jar").toFile());
+		assertThat(SolsticeBootstrap.nestedJarCacheDirectory(classpath, List.of("first.jar", "second.jar"), fallback))
+				.isEqualTo(fallback);
+		assertThat(SolsticeBootstrap.nestedJarCacheDirectory(classpath, List.of(), fallback)).isEqualTo(fallback);
+	}
+
+	@Test
 	void shutdownCleanupStillWorksAfterThePluginClassLoaderIsClosed() throws Exception {
 		Path instanceArea = Files.createDirectories(temporary.resolve("workspace with spaces ç"));
 		Files.writeString(Files.createDirectories(instanceArea.resolve(".metadata")).resolve("preferences"), "test");
@@ -85,6 +103,10 @@ class SolsticeBootstrapTest {
 		stateMethod.setAccessible(true);
 		var state = (EquoBasedStepBuilder.State) stateMethod.invoke(step);
 		ClassLoader loader = state.getJarState().getClassLoader();
+		Class<?> debugPlugin = loader.loadClass("org.eclipse.jdt.internal.debug.core.JDIDebugPlugin");
+		assertThat(debugPlugin.getMethod("getDefault").invoke(null))
+				.as("the nested JDI bundle activator must be loaded and started")
+				.isNotNull();
 		Object instanceLocation = loader.loadClass("org.eclipse.core.runtime.Platform").getMethod("getInstanceLocation").invoke(null);
 		Method getUrl = loader.loadClass("org.eclipse.osgi.service.datalocation.Location").getMethod("getURL");
 		URL location = (URL) getUrl.invoke(instanceLocation);
@@ -92,6 +114,18 @@ class SolsticeBootstrapTest {
 		assertThat(instanceArea).isAbsolute().isDirectory();
 		assertThat(instanceArea.getParent()).isEqualTo(Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath());
 		assertThat(instanceArea.getFileName().toString()).startsWith("spotless-jdt-cleanup");
+		Object debugBundle = loader.loadClass("org.eclipse.core.runtime.Platform")
+				.getMethod("getBundle", String.class).invoke(null, "org.eclipse.jdt.debug");
+		File dataFile = (File) loader.loadClass("org.osgi.framework.Bundle")
+				.getMethod("getDataFile", String.class).invoke(debugBundle, "bootstrap-proof");
+		assertThat(dataFile).as("bundle data must have a configured temporary storage area").isNotNull();
+		Files.writeString(dataFile.toPath(), "bootstrap state");
+		assertThat(dataFile.toPath()).isRegularFile().isAbsolute().startsWith(instanceArea);
+		Object configurationLocation = loader.loadClass("org.eclipse.core.runtime.Platform")
+				.getMethod("getConfigurationLocation").invoke(null);
+		URL configurationUrl = (URL) getUrl.invoke(configurationLocation);
+		assertThat(Path.of(configurationUrl.toURI())).isEqualTo(instanceArea.resolve("configuration")).isDirectory();
+		assertThat(Path.of(URLEncoder.encode(configurationUrl.toExternalForm(), StandardCharsets.UTF_8))).doesNotExist();
 		assertThat(Path.of(URLEncoder.encode(location.toExternalForm(), StandardCharsets.UTF_8)))
 				.as("Solstice must not create an encoded file URL relative to the working directory")
 				.doesNotExist();

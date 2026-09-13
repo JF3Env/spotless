@@ -25,13 +25,20 @@ import static com.diffplug.spotless.extra.glue.jdt.cleanup.CleanUpConstants.PREF
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.CleanUpConstants.PREF_NODE_JDT_MANIPULATION;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.CleanUpConstants.REQUIRED_BUNDLES;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.net.URISyntaxException;
+import java.net.URLClassLoader;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -90,21 +97,28 @@ public final class SolsticeBootstrap {
 
 	private static void startSolstice() throws IOException {
 		NestedJars.setToWarnOnly();
-		NestedJars.onClassPath().confirmAllNestedJarsArePresentOnClasspath(CacheLocations.p2nestedJars());
+		var nested = NestedJars.onClassPath();
+		nested.confirmAllNestedJarsArePresentOnClasspath(nestedJarCacheDirectory(nested));
 
 		Solstice solstice = Solstice.findBundlesOnClasspath();
 		solstice.warnAndModifyManifestsToFix();
 
 		Path instanceArea = Files.createTempDirectory(INSTANCE_AREA_PREFIX);
 		registerInstanceAreaCleanup(instanceArea);
+		Path configurationArea = Files.createDirectory(instanceArea.resolve("configuration"));
 		Map<String, String> props = Map.of(
 				"osgi.nl", "en_US",
 				Constants.FRAMEWORK_STORAGE_CLEAN, Constants.FRAMEWORK_STORAGE_CLEAN_ONFIRSTINIT,
 				// Configure Eclipse's default location rather than Solstice's explicit instance-area property.
 				// Solstice 1.8.2 URL-encodes the latter into a relative JarUrlResolver directory in the cwd.
-				EquinoxLocations.PROP_INSTANCE_AREA_DEFAULT, instanceArea.toUri().toString());
+				EquinoxLocations.PROP_INSTANCE_AREA_DEFAULT, instanceArea.toUri().toString(),
+				EquinoxLocations.PROP_CONFIG_AREA_DEFAULT, configurationArea.toUri().toString());
 
-		solstice.openShim(props);
+		// ShimStorage expects a filesystem path, not a file URL. Keep explicit location properties
+		// out of ShimIdeBootstrapServices, whose Solstice 1.8.2 resolver encodes them relative to cwd.
+		Map<String, String> storageProps = new HashMap<>(props);
+		storageProps.put(EquinoxLocations.PROP_CONFIG_AREA, configurationArea.toString());
+		solstice.openShim(storageProps);
 		ShimIdeBootstrapServices.apply(props, solstice.getContext());
 		// Declarative Services so DS-component bundles activate properly.
 		solstice.start(BUNDLE_FELIX_SCR);
@@ -117,6 +131,39 @@ public final class SolsticeBootstrap {
 		for (String bundle : REQUIRED_BUNDLES) {
 			solstice.start(bundle);
 		}
+	}
+
+	private static File nestedJarCacheDirectory(NestedJars.OnClassPath nested) throws IOException {
+		File fallback = CacheLocations.p2nestedJars();
+		if (!(SolsticeBootstrap.class.getClassLoader() instanceof URLClassLoader loader)) {
+			return fallback;
+		}
+		var classpath = new ArrayList<File>();
+		for (var url : loader.getURLs()) {
+			if (url.getProtocol().equals("file")) {
+				try {
+					classpath.add(new File(url.toURI()));
+				} catch (URISyntaxException exception) {
+					throw new IOException("Invalid formatter classpath URL: " + url, exception);
+				}
+			}
+		}
+		var required = nested.extractAllNestedJars(fallback).stream().map(entry -> entry.getValue().getName()).toList();
+		return nestedJarCacheDirectory(classpath, required, fallback);
+	}
+
+	static File nestedJarCacheDirectory(Collection<File> classpath, List<String> required, File fallback) {
+		if (!required.isEmpty()) {
+			// CacheLocations is isolated with the formatter, but Maven/custom providers can use
+			// a different cache. Validate the complete directory actually present on this loader.
+			for (File jar : classpath) {
+				File directory = jar.getParentFile();
+				if (directory != null && required.stream().allMatch(name -> classpath.contains(new File(directory, name)))) {
+					return directory;
+				}
+			}
+		}
+		return fallback;
 	}
 
 	/**

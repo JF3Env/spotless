@@ -28,15 +28,19 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.File;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.jar.JarOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.diffplug.common.collect.ImmutableMap;
+import com.diffplug.spotless.FormatterStep;
 import com.diffplug.spotless.Provisioner;
 import com.diffplug.spotless.StepHarness;
 
@@ -84,7 +88,9 @@ class EquoBasedStepBuilderLockfileTest {
 		P2Provisioner p2Provisioner = mock();
 		Provisioner mavenProvisioner = mock();
 		File dummyJar = tempDir.resolve("spotless-lockfile-test.jar").toFile();
-		assertTrue(dummyJar.createNewFile());
+		try (var ignored = new JarOutputStream(Files.newOutputStream(dummyJar.toPath()))) {
+			// A real empty jar, rather than an invalid zero-byte archive.
+		}
 		when(mavenProvisioner.provisionWithTransitives(eq(false), anyCollection())).thenReturn(Set.of(dummyJar));
 		EquoBasedStepBuilder builder = builderWithLockfilePath("/com/diffplug/spotless/extra/two-deps.lockfile",
 				p2Provisioner, mavenProvisioner);
@@ -96,6 +102,36 @@ class EquoBasedStepBuilderLockfileTest {
 						"org.eclipse.jdt:org.eclipse.jdt.core:3.45.0",
 						"org.eclipse.jdt:ecj:3.45.0")));
 		verifyNoInteractions(p2Provisioner);
+	}
+
+	@Test
+	void embeddedLockfileIncludesNestedBundleClasspathEntries(@TempDir Path tempDir) throws Exception {
+		P2Provisioner p2Provisioner = mock();
+		Provisioner mavenProvisioner = mock();
+		when(mavenProvisioner.provisionWithTransitives(eq(false), anyCollection()))
+				.thenReturn(Set.of(BundleClasspathFixture.create(tempDir)));
+		FormatterStep step = builderWithLockfilePath("/com/diffplug/spotless/extra/two-deps.lockfile",
+				p2Provisioner, mavenProvisioner).build();
+		BundleClasspathFixture.assertVisible(classLoader(step));
+		verifyNoInteractions(p2Provisioner);
+	}
+
+	@Test
+	void cachedP2ClasspathIsCompletedBeforeCreatingTheFormatterLoader(@TempDir Path tempDir) throws Exception {
+		P2Provisioner p2Provisioner = mock();
+		Provisioner mavenProvisioner = mock();
+		when(p2Provisioner.provisionP2Dependencies(any(), any(), any()))
+				.thenReturn(List.of(BundleClasspathFixture.create(tempDir)));
+		FormatterStep step = builderWithLockfilePath("/com/diffplug/spotless/extra/missing.lockfile",
+				p2Provisioner, mavenProvisioner).build();
+		BundleClasspathFixture.assertVisible(classLoader(step));
+		verifyNoInteractions(mavenProvisioner);
+	}
+
+	private static ClassLoader classLoader(FormatterStep step) throws Exception {
+		Method state = Class.forName("com.diffplug.spotless.FormatterStepEqualityOnStateSerialization").getDeclaredMethod("state");
+		state.setAccessible(true);
+		return ((EquoBasedStepBuilder.State) state.invoke(step)).getJarState().getClassLoader();
 	}
 
 	private static EquoBasedStepBuilder builderWithLockfilePath(String lockfilePath, P2Provisioner p2Provisioner, Provisioner mavenProvisioner) {

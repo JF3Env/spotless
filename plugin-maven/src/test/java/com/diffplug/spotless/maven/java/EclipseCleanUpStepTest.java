@@ -39,7 +39,9 @@ class EclipseCleanUpStepTest extends MavenIntegrationHarness {
 
 		String path = "src/main/java/test/CleanUpExample.java";
 		setFile(path).toResource("java/eclipse/cleanup/CleanUpExample.test");
-		mavenRunner().withArguments("spotless:apply").runNoError();
+		var execution = mavenRunner().withArguments("spotless:apply").runNoError();
+		assertThat(execution.stdOutUtf8() + execution.stdErrUtf8())
+				.doesNotContain("nested jars are missing", "Error in activator", "getDataFile will return null");
 		assertFile(path).sameAsResource("java/eclipse/cleanup/CleanUpExample.clean");
 	}
 

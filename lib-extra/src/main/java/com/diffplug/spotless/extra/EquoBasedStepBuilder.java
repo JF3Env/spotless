@@ -24,6 +24,7 @@ import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -128,7 +129,9 @@ public abstract class EquoBasedStepBuilder {
 		var roundtrippableState = new EquoStep(formatterVersion, settingProperties, settingXml, FileSignature.promise(settingsFiles), JarState.promise(() -> {
 			List<String> lockfileDependencies = readEmbeddedLockfileDependencies(formatterVersion);
 			if (lockfileDependencies != null) {
-				return JarState.withoutTransitives(lockfileDependencies, mavenProvisioner);
+				return JarState.withoutTransitives(lockfileDependencies,
+						(transitives, coordinates) -> new LinkedHashSet<>(NestedJarClasspath.complete(
+								mavenProvisioner.provisionWithTransitives(transitives, coordinates))));
 			}
 			P2Model model = createModelWithMirrors();
 			P2ModelWrapper modelWrapper = P2ModelWrapper.wrap(model);
@@ -136,7 +139,8 @@ public abstract class EquoBasedStepBuilder {
 					// work around https://github.com/equodev/equo-ide/pull/193
 					.filter(f -> !f.getName().contains("groovy-test"))
 					.toList();
-			return JarState.preserveOrder(classpath);
+			// Also repair classpaths returned by older/custom provider caches before opening a loader.
+			return JarState.preserveOrder(NestedJarClasspath.complete(classpath));
 		}), stepProperties());
 		return FormatterStep.create(formatterName, roundtrippableState, EquoStep::state, stateToFormatter);
 	}
