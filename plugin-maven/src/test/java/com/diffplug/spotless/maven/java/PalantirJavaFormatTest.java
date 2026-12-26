@@ -1,5 +1,5 @@
 /*
- * Copyright 2022-2024 DiffPlug
+ * Copyright 2022-2026 DiffPlug
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,8 +15,12 @@
  */
 package com.diffplug.spotless.maven.java;
 
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
 import org.junit.jupiter.api.Test;
 
+import com.diffplug.spotless.Jvm;
+import com.diffplug.spotless.java.PalantirJavaFormatStep;
 import com.diffplug.spotless.maven.MavenIntegrationHarness;
 
 class PalantirJavaFormatTest extends MavenIntegrationHarness {
@@ -34,7 +38,7 @@ class PalantirJavaFormatTest extends MavenIntegrationHarness {
 	void specificJava11Version2() throws Exception {
 		writePomWithJavaSteps(
 				"<palantirJavaFormat>",
-				"  <version>2.39.0</version>",
+				"  <version>" + PalantirJavaFormatStep.defaultVersion() + "</version>",
 				"</palantirJavaFormat>");
 
 		runTest("java/palantirjavaformat/JavaCodeFormatted.test", "java/palantirjavaformat/JavaCodeUnformatted.test");
@@ -44,11 +48,24 @@ class PalantirJavaFormatTest extends MavenIntegrationHarness {
 	void formatJavaDoc() throws Exception {
 		writePomWithJavaSteps(
 				"<palantirJavaFormat>",
-				"  <version>2.39.0</version>",
+				"  <version>" + PalantirJavaFormatStep.defaultVersion() + "</version>",
 				"  <formatJavadoc>true</formatJavadoc>",
 				"</palantirJavaFormat>");
 
 		runTest("java/palantirjavaformat/JavaCodeWithJavaDocFormatted.test", "java/palantirjavaformat/JavaCodeWithJavaDocUnformatted.test");
+	}
+
+	@Test
+	void customGroupArtifact() throws Exception {
+		assumeTrue(Jvm.version() >= 21, "open-java-format 21.0.2 requires JVM 21+");
+
+		writePomWithJavaSteps(
+				"<palantirJavaFormat>",
+				"  <groupArtifact>dev.openjavaformat:open-java-format</groupArtifact>",
+				"  <version>21.0.2</version>",
+				"</palantirJavaFormat>");
+
+		runTest("java/palantirjavaformat/JavaCodeFormatted.test", "java/palantirjavaformat/JavaCodeUnformatted.test");
 	}
 
 	private void runTest(String targetResource, String sourceResource) throws Exception {

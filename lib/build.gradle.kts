@@ -2,15 +2,70 @@ import com.github.spotbugs.snom.Confidence
 
 plugins {
   `java-library`
+  alias(libs.plugins.buildconfig)
   alias(libs.plugins.version.compatibility)
   id("spotless.java-setup")
   id("spotless.java-publish")
   id("spotless.special-tests")
 }
 
-extra["artifactId"] = property("artifactIdLib")
-
 version = spotlessChangelog.versionNext
+
+val Provider<MinimalExternalModuleDependency>.version: Provider<String>
+  get() = map { it.version }
+
+buildConfig {
+  packageName("com.diffplug.spotless.java")
+  useJavaOutput {
+    defaultVisibility = true
+  }
+  buildConfigField("VERSION_CLEANTHAT", libs.cleanthat.java.version)
+  buildConfigField("VERSION_GJF", libs.google.java.format.version)
+  buildConfigField("VERSION_JAVAPARSER", libs.javaparser.symbol.solver.core.version)
+  buildConfigField("VERSION_PALANTIR_JAVA_FORMAT", libs.palantir.java.format.version)
+  buildConfigField("VERSION_PRINCE_OF_SPACE", libs.prince.of.space.core.version)
+  buildConfigField("VERSION_TABLETEST_FORMATTER", libs.tabletest.formatter.core.version)
+
+  forClass("com.diffplug.spotless.antlr4", "Antlr4BuildConfig") {
+    buildConfigField("VERSION_ANTLR4", libs.antlr4.formatter.version)
+  }
+  forClass("com.diffplug.spotless.asciidoc", "AsciidocBuildConfig") {
+    buildConfigField("VERSION_ADOCFMT", libs.adocfmt.version)
+  }
+  forClass("com.diffplug.spotless.gherkin", "GherkinBuildConfig") {
+    buildConfigField("VERSION_GHERKIN_UTILS", libs.gherkin.utils.version)
+    buildConfigField("VERSION_GHERKIN", libs.cucumber.gherkin.version)
+  }
+  forClass("com.diffplug.spotless.json", "JsonBuildConfig") {
+    buildConfigField("VERSION_JACKSON", libs.jackson.databind.version)
+    buildConfigField("VERSION_JSON_SIMPLE", libs.json.simple.version)
+    buildConfigField("VERSION_ZJSONPATCH", libs.zjsonpatch.version)
+  }
+  forClass("com.diffplug.spotless.json.gson", "GsonBuildConfig") {
+    buildConfigField("VERSION_GSON", libs.gson.version)
+  }
+  forClass("com.diffplug.spotless.kotlin", "KotlinBuildConfig") {
+    buildConfigField("VERSION_DIKTAT", libs.diktat.runner.version)
+    buildConfigField("VERSION_KTFMT", libs.ktfmt.version)
+    buildConfigField("VERSION_KTLINT", libs.ktlint.rule.engine.version)
+  }
+  forClass("com.diffplug.spotless.markdown", "MarkdownBuildConfig") {
+    buildConfigField("VERSION_FLEXMARK", libs.flexmark.all.version)
+    buildConfigField("VERSION_FRESHMARK", libs.freshmark.version)
+  }
+  forClass("com.diffplug.spotless.pom", "PomBuildConfig") {
+    buildConfigField("VERSION_SORTPOM", libs.sortpom.sorter.version)
+  }
+  forClass("com.diffplug.spotless.rdf", "RdfBuildConfig") {
+    buildConfigField("VERSION_COOL_RDF_FORMATTER", libs.cool.rdf.formatter.version)
+  }
+  forClass("com.diffplug.spotless.scala", "ScalaBuildConfig") {
+    buildConfigField("VERSION_SCALAFMT", libs.scalafmt.core.version)
+  }
+  forClass("com.diffplug.spotless.yaml", "YamlBuildConfig") {
+    buildConfigField("VERSION_JACKSON", libs.jackson.dataformat.yaml.version)
+  }
+}
 
 val needsGlue =
     listOf(
@@ -88,16 +143,17 @@ dependencies {
   "cleanthatCompileOnly"(libs.cleanthat.java)
   "compatCleanthat2Dot1CompileAndTestOnly"(libs.cleanthat.java)
   // diktat old supported version 1.x
-  "compatDiktat1Dot2Dot5CompileOnly"(libs.diktat.rules)
+  "compatDiktat1Dot2Dot5CompileOnly"(pinnedLibs.diktat.rules)
   // diktat latest supported version 2.x
   "compatDiktat2Dot0Dot0CompileOnly"(libs.diktat.runner)
   // flexmark
   "flexmarkCompileOnly"(libs.flexmark.all)
   // gherkin
   "gherkinCompileOnly"(libs.gherkin.utils)
+  "gherkinCompileOnly"(libs.cucumber.gherkin)
   "gherkinCompileOnly"(libs.slf4j.api)
   // googleJavaFormat
-  "googleJavaFormatCompileOnly"(libs.google.java.format)
+  "googleJavaFormatCompileOnly"(pinnedLibs.google.java.format)
   // gson
   "gsonCompileOnly"(libs.gson)
   // jackson
@@ -107,11 +163,7 @@ dependencies {
   "javaParserCompileOnly"(libs.javaparser.symbol.solver.core)
   // ktfmt
   "ktfmtCompileOnly"(libs.ktfmt)
-  "ktfmtCompileOnly"("com.google.googlejavaformat:google-java-format") {
-    version {
-      strictly("1.7") // for JDK 8 compatibility
-    }
-  }
+  "ktfmtCompileOnly"(pinnedLibs.google.java.format) // for JDK 8 compatibility
   "ktfmtCompileOnly"(libs.jsr305)
   // ktlint latest supported version
   "compatKtLint1Dot0Dot0CompileAndTestOnly"(libs.ktlint.rule.engine)
@@ -119,7 +171,7 @@ dependencies {
   "compatKtLint1Dot0Dot0CompileAndTestOnly"(libs.slf4j.api)
   // palantirJavaFormat
   "palantirJavaFormatCompileOnly"(
-      libs.palantir.java.format
+      pinnedLibs.palantir.java.format,
   ) // this version needs to stay compilable against Java 8 for CI Job testNpm
   // princeOfSpace
   "princeOfSpaceCompileOnly"(libs.prince.of.space.core)
@@ -132,6 +184,9 @@ dependencies {
   "tableTestFormatterCompileOnly"(libs.tabletest.formatter.core)
   // zjsonPatch
   "zjsonPatchCompileOnly"(libs.zjsonpatch)
+  // lombokStubs – needs ECJ types to match the exact method descriptors that lombok
+  // transplants into ECJ's ASTConverter, ASTNode, etc.
+  "lombokStubsCompileOnly"("org.eclipse.jdt:org.eclipse.jdt.core:3.47.0")
 }
 
 // we'll hold the core lib to a high standard

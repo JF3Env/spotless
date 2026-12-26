@@ -135,12 +135,9 @@ public abstract class EquoBasedStepBuilder {
 			}
 			P2Model model = createModelWithMirrors();
 			P2ModelWrapper modelWrapper = P2ModelWrapper.wrap(model);
-			List<File> classpath = p2Provisioner.provisionP2Dependencies(modelWrapper, mavenProvisioner, cacheDirectory).stream()
-					// work around https://github.com/equodev/equo-ide/pull/193
-					.filter(f -> !f.getName().contains("groovy-test"))
-					.toList();
 			// Also repair classpaths returned by older/custom provider caches before opening a loader.
-			return JarState.preserveOrder(NestedJarClasspath.complete(classpath, cacheDirectory));
+			return JarState.preserveOrder(NestedJarClasspath.complete(
+					p2Provisioner.provisionP2Dependencies(modelWrapper, mavenProvisioner, cacheDirectory), cacheDirectory));
 		}), stepProperties());
 		return FormatterStep.create(formatterName, roundtrippableState, EquoStep::state, stateToFormatter);
 	}

@@ -1,3 +1,7 @@
+import org.gradle.api.plugins.JavaPlugin.API_ELEMENTS_CONFIGURATION_NAME
+import org.gradle.api.plugins.JavaPlugin.JAVADOC_ELEMENTS_CONFIGURATION_NAME
+import org.gradle.api.plugins.JavaPlugin.RUNTIME_ELEMENTS_CONFIGURATION_NAME
+import org.gradle.api.plugins.JavaPlugin.SOURCES_ELEMENTS_CONFIGURATION_NAME
 import org.gradle.plugin.compatibility.compatibility
 
 plugins {
@@ -14,9 +18,27 @@ plugins {
   id("spotless.java-publish")
 }
 
-extra["artifactId"] = property("artifactIdGradle")
-
 version = spotlessChangelog.versionNext
+
+val publishedElements =
+    listOf(
+        API_ELEMENTS_CONFIGURATION_NAME,
+        RUNTIME_ELEMENTS_CONFIGURATION_NAME,
+        JAVADOC_ELEMENTS_CONFIGURATION_NAME,
+        SOURCES_ELEMENTS_CONFIGURATION_NAME,
+    )
+
+configurations.configureEach {
+  when (name) {
+    in publishedElements ->
+        outgoing {
+          // Main/current capability.
+          capability("com.diffplug.spotless:spotless-plugin-gradle:$version")
+          // Historical capabilities.
+          capability("com.diffplug.gradle.spotless:spotless-plugin-gradle:$version")
+        }
+  }
+}
 
 dependencies {
   if (
@@ -65,12 +87,6 @@ cleanUpCoverage {
           "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
       )
 }
-
-tasks.validatePlugins {
-  // TODO: https://github.com/gradle/gradle/issues/22600
-  enableStricterValidation = true
-}
-
 //////////////////////////
 // GRADLE PLUGIN PORTAL //
 //////////////////////////
@@ -82,7 +98,7 @@ gradlePlugin {
       id = "com.diffplug.spotless"
       implementationClass = "com.diffplug.gradle.spotless.SpotlessPlugin"
       displayName = "Spotless formatting plugin"
-      description = project.description
+      description = property("POM_DESCRIPTION").toString()
       tags =
           listOf(
               "format",
@@ -102,13 +118,6 @@ gradlePlugin {
               "clang-format",
           )
       compatibility { features { configurationCache = true } }
-    }
-    create("spotlessPluginLegacy") {
-      id = "com.diffplug.gradle.spotless"
-      implementationClass = "com.diffplug.gradle.spotless.SpotlessPluginRedirect"
-      displayName = "Spotless formatting plugin (legacy)"
-      description = project.description
-      tags = listOf("format")
     }
   }
 }

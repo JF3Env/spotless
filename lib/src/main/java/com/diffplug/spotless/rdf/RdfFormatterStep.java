@@ -22,18 +22,19 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
+import com.diffplug.spotless.FormatterFunc;
 import com.diffplug.spotless.FormatterStep;
 import com.diffplug.spotless.JarState;
 import com.diffplug.spotless.Jvm;
 import com.diffplug.spotless.Provisioner;
 
 public class RdfFormatterStep implements Serializable {
-	public static final String LATEST_TURTLE_FORMATTER_VERSION = "2.0.1";
+	public static final String LATEST_TURTLE_FORMATTER_VERSION = RdfBuildConfig.VERSION_COOL_RDF_FORMATTER;
 	@Serial
 	private static final long serialVersionUID = 1L;
 
 	private static final Jvm.Support<String> JVM_SUPPORT = Jvm.<String> support("cool-rdf-formatter")
-			.add(25, "2.0.1");
+			.add(25, RdfBuildConfig.VERSION_COOL_RDF_FORMATTER);
 
 	private static final String TURTLE_FORMATTER_COORDINATES = "cool.rdf:cool-rdf-formatter";
 
@@ -53,10 +54,10 @@ public class RdfFormatterStep implements Serializable {
 		return new State(step.config, step.turtleFormatterStyle, step.jarState.get());
 	}
 
-	public static RdfFormatterFunc formatterFunc(State state)
+	public static FormatterFunc formatterFunc(State state)
 			throws ClassNotFoundException, NoSuchMethodException, InvocationTargetException, IllegalAccessException {
 		var formatterFunc = new RdfFormatterFunc(state);
-		return (RdfFormatterFunc) JVM_SUPPORT.suggestLaterVersionOnError(state.config.getTurtleFormatterVersion(), formatterFunc);
+		return JVM_SUPPORT.suggestLaterVersionOnError(state.config.getTurtleFormatterVersion(), formatterFunc);
 	}
 
 	public RdfFormatterStep(JarState.Promised jarState, RdfFormatterConfig config,
