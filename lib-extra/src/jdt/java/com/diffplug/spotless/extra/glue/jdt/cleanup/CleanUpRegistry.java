@@ -58,7 +58,6 @@ import org.eclipse.jdt.internal.ui.fix.PatternCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PatternInstanceofToSwitchCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PatternMatchingForInstanceofCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PlainReplacementCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.PotentialProgrammingProblemsCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PrimitiveComparisonCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PrimitiveRatherThanWrapperCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PullOutIfFromIfElseCleanUpCore;
@@ -82,7 +81,6 @@ import org.eclipse.jdt.internal.ui.fix.SubstringCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.SuppressWarningsCleanUp;
 import org.eclipse.jdt.internal.ui.fix.SwitchCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.SwitchExpressionsCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.TypeParametersCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.UnimplementedCodeCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.UnnecessaryArrayCreationCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.UnnecessaryCodeCleanUpCore;
@@ -91,7 +89,6 @@ import org.eclipse.jdt.internal.ui.fix.UnusedSuppressWarningsCleanUp;
 import org.eclipse.jdt.internal.ui.fix.UseIteratorToForLoopCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ValueOfRatherThanInstantiationCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.VarCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.VariableDeclarationCleanUpCore;
 import org.eclipse.jdt.ui.cleanup.ICleanUp;
 
 /**
@@ -227,13 +224,13 @@ public final class CleanUpRegistry {
 		add(list, SuppressWarningsCleanUp::new, CleanUpConstants.ADD_NECESSARY_SUPPRESS_WARNINGS);
 		add(list, UnusedSuppressWarningsCleanUp::new, CleanUpConstants.REMOVE_UNNECESSARY_SUPPRESS_WARNINGS);
 		add(list, ModernizationCleanUps::singleUsedField, CleanUpConstants.SINGLE_USED_FIELD);
-		add(list, VariableDeclarationCleanUpCore::new,
+		add(list, HeadlessCleanUps::variableDeclarationFinal,
 				CleanUpConstants.VARIABLE_DECLARATIONS_USE_FINAL,
 				CleanUpConstants.VARIABLE_DECLARATIONS_USE_FINAL_LOCAL_VARIABLES,
 				CleanUpConstants.VARIABLE_DECLARATIONS_USE_FINAL_PARAMETERS,
 				CleanUpConstants.VARIABLE_DECLARATIONS_USE_FINAL_PRIVATE_FIELDS);
 		add(list, StaticInnerClassCleanUpCore::new, CleanUpConstants.STATIC_INNER_CLASS);
-		add(list, PotentialProgrammingProblemsCleanUpCore::new,
+		add(list, HeadlessCleanUps::serialVersionId,
 				CleanUpConstants.ADD_MISSING_SERIAL_VERSION_ID,
 				CleanUpConstants.ADD_MISSING_SERIAL_VERSION_ID_DEFAULT,
 				CleanUpConstants.ADD_MISSING_SERIAL_VERSION_ID_GENERATED);
@@ -347,7 +344,7 @@ public final class CleanUpRegistry {
 		add(list, ModernizationCleanUps::mapCloning, CleanUpConstants.MAP_CLONING);
 		add(list, InlineDeprecatedMethodCleanUpCore::new, CleanUpConstants.REPLACE_DEPRECATED_CALLS);
 		add(list, ReplaceDeprecatedFieldCleanUpCore::new, CleanUpConstants.REPLACE_DEPRECATED_FIELDS);
-		add(list, TypeParametersCleanUpCore::new,
+		add(list, HeadlessCleanUps::typeParameters,
 				CleanUpConstants.INSERT_INFERRED_TYPE_ARGUMENTS,
 				CleanUpConstants.REMOVE_REDUNDANT_TYPE_ARGUMENTS);
 		add(list, UnnecessaryCodeCleanUpCore::new,
