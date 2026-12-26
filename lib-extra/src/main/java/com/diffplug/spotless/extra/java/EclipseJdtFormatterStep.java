@@ -35,7 +35,7 @@ public final class EclipseJdtFormatterStep {
 	private EclipseJdtFormatterStep() {}
 
 	private static final String NAME = "eclipse jdt formatter";
-	private static final Jvm.Support<String> JVM_SUPPORT = Jvm.<String> support(NAME).add(17, "4.40");
+	private static final Jvm.Support<String> JVM_SUPPORT = Jvm.<String> support(NAME).add(17, "4.41");
 
 	public static String defaultVersion() {
 		return JVM_SUPPORT.getRecommendedFormatterVersion();
@@ -89,6 +89,11 @@ public final class EclipseJdtFormatterStep {
 		public void sortMembersDoNotSortFields(boolean doNotSortFields) {
 			boolean sortAllMembers = !doNotSortFields;
 			stepProperties.put("sp_cleanup.sort_members_all", String.valueOf(sortAllMembers));
+		}
+
+		public void sortMembersByName(boolean enabled) {
+			// Spotless-specific key, there is no corresponding Eclipse preference
+			stepProperties.put("spotless.sort_members.by_name", String.valueOf(enabled));
 		}
 
 		public void sortMembersEnabled(boolean enabled) {
