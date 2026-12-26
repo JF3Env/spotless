@@ -8,8 +8,8 @@ output = [
   ].join('\n');
 -->
 [![MavenCentral](https://img.shields.io/badge/mavencentral-com.diffplug.spotless%3Aspotless--maven--plugin-blue.svg)](https://search.maven.org/#search%7Cgav%7C1%7Cg%3A%22com.diffplug.spotless%22%20AND%20a%3A%22spotless-maven-plugin%22)
-[![Changelog](https://img.shields.io/badge/changelog-3.4.0-blue.svg)](CHANGES.md)
-[![Javadoc](https://img.shields.io/badge/javadoc-here-blue.svg)](https://javadoc.io/doc/com.diffplug.spotless/spotless-maven-plugin/3.4.0/index.html)
+[![Changelog](https://img.shields.io/badge/changelog-3.10.2-blue.svg)](CHANGES.md)
+[![Javadoc](https://img.shields.io/badge/javadoc-here-blue.svg)](https://javadoc.io/doc/com.diffplug.spotless/spotless-maven-plugin/3.10.2/index.html)
 <!---freshmark /shields -->
 
 <!---freshmark javadoc
@@ -40,10 +40,11 @@ user@machine repo % mvn spotless:check
   - [Git hook (optional)](#git-hook)
   - [Binding to maven phase](#binding-to-maven-phase)
 - **Languages**
-  - [Java](#java) ([google-java-format](#google-java-format), [eclipse jdt](#eclipse-jdt), [prettier](#prettier), [palantir-java-format](#palantir-java-format), [formatAnnotations](#formatAnnotations), [cleanthat](#cleanthat), [tabletest-formatter](#tabletest-formatter), [IntelliJ IDEA](#intellij-idea))
+  - [Java](#java) ([removeUnusedImports](#removeunusedimports), [forbidWildcardImports](#forbidwildcardimports), [expandWildcardImports](#expandwildcardimports), [forbidModuleImports](#forbidmoduleimports), [shortenFullyQualifiedTypes](#shortenfullyqualifiedtypes), [google-java-format](#google-java-format), [eclipse jdt](#eclipse-jdt), [eclipse jdt clean up](#eclipse-jdt-clean-up), [prettier](#prettier), [palantir-java-format](#palantir-java-format), [prince-of-space](#prince-of-space), [formatAnnotations](#formatAnnotations), [cleanthat](#cleanthat), [tabletest-formatter](#tabletest-formatter), [IntelliJ IDEA](#intellij-idea))
   - [Groovy](#groovy) ([eclipse groovy](#eclipse-groovy))
   - [Kotlin](#kotlin) ([ktfmt](#ktfmt), [ktlint](#ktlint), [diktat](#diktat), [tabletest-formatter](#tabletest-formatter-1), [prettier](#prettier))
   - [Scala](#scala) ([scalafmt](#scalafmt))
+  - [Asciidoc](#asciidoc) ([adocfmt](#adocfmt))
   - [C/C++](#cc) ([eclipse cdt](#eclipse-cdt), [clang-format](#clang-format))
   - [Python](#python) ([black](#black))
   - [Antlr4](#antlr4) ([antlr4formatter](#antlr4formatter))
@@ -233,8 +234,9 @@ any other maven phase (i.e. compile) then it can be configured as below;
     </importOrder>
 
     <removeUnusedImports /> <!-- self-explanatory -->
-    <forbidWildcardImports /> <!-- yell if any import ends with '*' -->
+    <forbidWildcardImports /> <!-- yell if any import ends with '*'; or use expandWildcardImports, see below -->
     <forbidModuleImports /> <!-- yell if any module imports are found (Java 25+) -->
+    <shortenFullyQualifiedTypes /> <!-- replaces fully-qualified type names with simple names + imports, see below -->
 
     <formatAnnotations />  <!-- fixes formatting of type annotations, see below -->
 
@@ -259,11 +261,78 @@ any other maven phase (i.e. compile) then it can be configured as below;
 <forbidWildcardImports/>
 ```
 
+### expandWildcardImports
+
+This step expands all wildcard imports to single class imports.
+To do this, [JavaParser](https://javaparser.org/) is used to parse the complete sourcecode and resolve the full qualified name of all used classes and static methods from the full classpath.
+This operation can be resource intensive when formatting many source files, so you may want to change to `forbidWildcardImports` when your codebase is cleaned and stable.
+
+```xml
+<expandWildcardImports/>
+```
+
 ### forbidModuleImports
 
 ```xml
 <forbidModuleImports/>
 ```
+
+### shortenFullyQualifiedTypes
+
+Replaces fully-qualified type names with their simple names, adding the imports they need. Useful for cleaning up generated code, or code where inline fully-qualified names have crept in.
+
+[JavaParser](https://javaparser.org/) parses the source and only type positions in the AST are rewritten, so fully-qualified names appearing in strings, text blocks, and comments are left alone. Unlike [`expandWildcardImports`](#expandwildcardimports), it works from the source file alone and does not need your compile classpath.
+
+New imports are appended after the existing ones, so run this before `<importOrder>`:
+
+```xml
+<shortenFullyQualifiedTypes/>
+<importOrder/>
+<removeUnusedImports/>
+```
+
+Before:
+
+```java
+package com.acme;
+
+public class UserService {
+  private final java.util.Map<String, java.util.List<String>> cache = new java.util.HashMap<>();
+
+  public java.util.List<String> getUsers(java.util.function.Predicate<String> filter) throws java.io.IOException {
+    return new java.util.ArrayList<>();
+  }
+}
+```
+
+After:
+
+```java
+package com.acme;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
+public class UserService {
+  private final Map<String, List<String>> cache = new HashMap<>();
+
+  public List<String> getUsers(Predicate<String> filter) throws IOException {
+    return new ArrayList<>();
+  }
+}
+```
+
+A name is left fully-qualified whenever shortening it could change what the code means:
+
+- two different fully-qualified names in the file would collapse to the same simple name (e.g. `java.util.List` and `java.awt.List`)
+- an existing import already binds that simple name to a different type
+- the file does not parse
+
+Types in `java.lang` and in the file's own package are shortened without adding an import.
 
 ### google-java-format
 
@@ -290,6 +359,23 @@ any other maven phase (i.e. compile) then it can be configured as below;
   <style>PALANTIR</style>                       <!-- or AOSP/GOOGLE (optional) -->
   <formatJavadoc>false</formatJavadoc>          <!-- defaults to false (optional, requires at least Palantir 2.39.0) -->
 </palantirJavaFormat>
+```
+
+### prince-of-space
+
+[homepage](https://github.com/agustafson/prince-of-space). [code](https://github.com/diffplug/spotless/blob/main/plugin-maven/src/main/java/com/diffplug/spotless/maven/java/PrinceOfSpace.java). Requires a JDK 17+ host runtime.
+
+```xml
+<princeOfSpace>
+  <version>2.2.0</version>                      <!-- optional -->
+  <indentStyle>SPACES</indentStyle>              <!-- or TABS (optional) -->
+  <indentSize>4</indentSize>                     <!-- optional -->
+  <lineLength>120</lineLength>                   <!-- optional -->
+  <wrapStyle>BALANCED</wrapStyle>                <!-- or WIDE/NARROW (optional) -->
+  <closingParenOnNewLine>true</closingParenOnNewLine>  <!-- optional -->
+  <trailingCommas>false</trailingCommas>         <!-- optional -->
+  <javaLanguageLevel>17</javaLanguageLevel>      <!-- optional -->
+</princeOfSpace>
 ```
 
 ### eclipse jdt
@@ -344,6 +430,119 @@ You can enable/disable the globally defined sort properties on file level by add
 - `// @SortMembers:enabled=false` - disable the Sort Members feature for this file
 - `// @SortMembers:doNotSortFields=true` - disable the sorting of static and instance fields
 - `// @SortMembers:sortByVisibility=false` - don't sort members by its visibility modifier
+
+### eclipse jdt clean up
+
+[homepage](https://download.eclipse.org/eclipse/downloads/). [code](https://github.com/diffplug/spotless/blob/main/plugin-maven/src/main/java/com/diffplug/spotless/maven/java/EclipseCleanUp.java). Applies the same automatic Clean Up actions you would configure in Eclipse IDE under *Preferences → Java → Code Style → Clean Up*. The cleanup profile is exported from Eclipse IDE via *Clean Up → Export*.
+
+The step uses Eclipse JDT 4.40 by default and bootstraps a headless OSGi runtime for the supported cleanup actions, including remove-unused-imports and lambda conversion.
+
+```xml
+<eclipseCleanUp>
+  <!-- Optional: Specify the Eclipse JDT version to use. -->
+  <version>4.40</version>
+  <!-- Optional: source language level, independent of JDT and the Maven JVM. Default: 17. -->
+  <javaVersion>21</javaVersion>
+  <!-- Optional: fail on ignored actions. Default: false (warn and continue). -->
+  <strict>true</strict>
+  <!-- Path to the cleanup profile XML exported from Eclipse IDE. -->
+  <file>${project.basedir}/cleanup.xml</file>
+  <!-- Optional: inline cleanup settings. Either <file> or <settings> is required. -->
+  <settings>
+    <cleanup.make_variable_declarations_final>true</cleanup.make_variable_declarations_final>
+    <cleanup.make_local_variable_final>true</cleanup.make_local_variable_final>
+    <cleanup.make_parameters_final>true</cleanup.make_parameters_final>
+    <cleanup.remove_unused_imports>true</cleanup.remove_unused_imports>
+    <cleanup.format_source_code>false</cleanup.format_source_code>
+  </settings>
+  <!-- Optional: P2 mirrors when downloads.eclipse.org is unreachable. -->
+  <p2Mirrors>
+    <p2Mirror>
+      <prefix>https://download.eclipse.org/eclipse/updates/4.40/</prefix>
+      <url>https://some.internal.mirror/4-40/</url>
+    </p2Mirror>
+  </p2Mirrors>
+  <!-- Optional: override the P2 cache directory (defaults to <localRepo>/dev/equo/p2-data). -->
+  <cacheDirectory>${project.build.directory}/p2-cache</cacheDirectory>
+</eclipseCleanUp>
+```
+
+#### Java version and diagnostics
+
+`<javaVersion>` controls the source language level and defaults to `17`, independently of the
+Eclipse JDT version and the JVM running Maven. Use a major version such as `8`, `17`, `21` or `25`
+(`1.8` is accepted as an alias for `8`). The selected JDT must support that language version.
+This configures both the parser and its in-memory Java project, without changing Maven's Java compiler
+configuration or the runtime JRE used for type resolution.
+
+`<strict>false</strict>` is the default. Unsupported enabled profile options and known language-level
+incompatibilities produce a warning once per step instance. Exceptions and failed pre/postconditions
+produce a warning naming the action, source file and reason; that action's input is retained and other
+actions continue. `<strict>true</strict>` reports these problems as build-failing Spotless lints instead.
+An action that simply finds nothing to change is successful. Disabled options, inactive subordinate options
+whose master toggle is `false`, and formatting/UI metadata keys (such as `cleanup.format_source_code`) are
+ignored in both modes. Invalid Java versions always fail. Additional exception details are available through
+JUL `FINE` logging.
+
+#### Supported cleanups
+
+With Eclipse JDT 4.40 (the default), every `cleanup.*` setting exported by Eclipse IDE is accounted for
+(145 active action keys + 13 formatting/wizard keys intentionally ignored because Spotless's
+[eclipse jdt](#eclipse-jdt) step owns formatting):
+
+- **Code style & declarations (native JDT):** `final` modifiers (`make_variable_declarations_final` + variants),
+  control-statement blocks (`use_blocks`), `this` / static member qualification, `@Override` / `@Deprecated` /
+  raw-type arguments (Eclipse 4.40+), unimplemented method stubs (`add_missing_methods`, `make_type_abstract_if_missing_method`),
+  `@SuppressWarnings` add/remove, `static` inner classes, `serialVersionUID`, NLS `$NON-NLS$` tags,
+  single-used field to local variable (`single_used_field`), and `var` inference (`use_var`, Java 10+; lambda parameters Java 11+).
+- **Unused code & imports:** unused imports, local variables, method parameters, private members, and
+  headless `cleanup.organize_imports` (removes unused explicit imports while preserving wildcards, static,
+  Javadoc, external, and Java 25 `import module` declarations) plus `cleanup.use_module_imports` (Java 25+)
+  and `cleanup.sort_members` / `cleanup.sort_members_all`.
+- **Lambdas, pattern matching, switch & control flow:** functional-interface lambdas & simplification,
+  `Comparator.comparing`, `instanceof` keyword & pattern matching (Java 16+), `switch` / switch expressions (Java 14+) /
+  pattern switches (Java 21+), enhanced `for` loops (including `Iterator` loops), `try-with-resources`, `multi_catch`,
+  break-loop, unlooped `while`, unreachable blocks, useless `return`/`continue`, reduce indentation, merge conditional
+  blocks, pull-up assignment, control-flow merge, `do-while`, `else-if`, embedded `if`, redundant fall-through/`if`
+  conditions, boolean `if/else`, return expression, overridden assignment, and extract increment.
+- **Primitives, booleans, expressions & strings:** `L` number suffix, autoboxing, unboxing, primitive parsing/serialization/comparison,
+  primitive-rather-than-wrapper, `valueOf`, boolean literal/comparison, double negation, push-down negation (NaN-safe),
+  lazy logical operators, boolean `==`/`^`, ternary operator, operand factorization, expression parentheses (`always`/`never`),
+  bitwise sign check, nullable evaluation, standard comparison, invert `equals`, `Objects.equals`, `Objects.hash`,
+  redundant comparators/comparisons, `NoStringCreation`, plain replacement, `substring`, `String.isBlank` (Java 11+),
+  `String.join`, precompiled regex, system-property constants, `StringBuffer`→`StringBuilder`, `StringBuilder` concatenation,
+  and text blocks (`stringconcat_to_textblock`, Java 15+, with optional `stringconcat_stringbuffer_stringbuilder`).
+- **Collections, arrays & redundancies:** `Arrays.fill`, array curly initializers, bulk `addAll`, collection & map
+  copy constructors, direct `Map` methods (`keySet`/`values`/`entrySet`), inferred/diamond type arguments,
+  unnecessary casts, unnecessary varargs array creation, redundant modifiers/semicolons/`super()`, and
+  deprecated call/field replacement hooks.
+
+For example, enable modernization actions inline or export your full profile XML from Eclipse IDE:
+
+```xml
+<eclipseCleanUp>
+  <javaVersion>17</javaVersion>
+  <strict>true</strict>
+  <settings>
+    <cleanup.use_var>true</cleanup.use_var>
+    <cleanup.stringconcat_to_textblock>true</cleanup.stringconcat_to_textblock>
+    <cleanup.multi_catch>true</cleanup.multi_catch>
+    <cleanup.remove_redundant_type_arguments>true</cleanup.remove_redundant_type_arguments>
+  </settings>
+</eclipseCleanUp>
+```
+
+#### Known limitations
+
+- **Single-file JRE-only resolution:** the parser uses the configured Java source level and resolves types against
+  the runtime JRE without the project's dependency classpath or cross-file workspace index. Cleanups that depend
+  on external library types or binary source attachments (such as `cleanup.replace_deprecated_calls` and
+  `cleanup.replace_deprecated_fields`) act conservatively as no-ops when bindings cannot be resolved.
+- **Eclipse 4.39 compatibility:** `Java50CleanUpCore` (`@Override`, `@Deprecated`, raw type arguments) moved to
+  `org.eclipse.jdt.core.manipulation` in Eclipse 4.40; when pinning `<version>4.39</version>`, those 5 keys are
+  reported as unsupported rather than crashing.
+- **Formatting and wizard keys:** `cleanup.format_source_code` and Eclipse formatting/save-wizard options are
+  intentionally ignored because Spotless's [eclipse jdt](#eclipse-jdt) formatter step owns formatting.
 
 ### formatAnnotations
 
@@ -408,7 +607,7 @@ These mechanisms already exist for the Gradle plugin.
 
 ```xml
 <tableTestFormatter>
-  <version>1.1.1</version> <!-- optional -->
+  <version>1.1.2</version> <!-- optional -->
 </tableTestFormatter>
 ```
 
@@ -544,7 +743,7 @@ Additionally, `editorConfigOverride` options will override what's supplied in `.
 
 ```xml
 <tableTestFormatter>
-  <version>1.1.1</version> <!-- optional -->
+  <version>1.1.2</version> <!-- optional -->
 </tableTestFormatter>
 ```
 
@@ -704,6 +903,49 @@ Additionally, `editorConfigOverride` options will override what's supplied in `.
 </antlr4Formatter>
 ```
 
+## Asciidoc
+
+[code](https://github.com/diffplug/spotless/blob/main/plugin-maven/src/main/java/com/diffplug/spotless/maven/asciidoc/Asciidoc.java). [available steps](https://github.com/diffplug/spotless/tree/main/plugin-maven/src/main/java/com/diffplug/spotless/maven/asciidoc).
+
+```xml
+<configuration>
+  <asciidoc>
+    <includes> <!-- You have to set the target manually -->
+      <include>src/docs/**/*.adoc</include>
+    </includes>
+
+    <adocfmt /> <!-- has its own section below -->
+  </asciidoc>
+</configuration>
+```
+
+### adocfmt
+
+[homepage](https://github.com/dheid/adocfmt). [available versions](https://search.maven.org/artifact/org.drjekyll/adocfmt). [code](https://github.com/diffplug/spotless/blob/main/plugin-maven/src/main/java/com/diffplug/spotless/maven/asciidoc/Adocfmt.java).
+
+```xml
+<adocfmt>
+  <version>0.3.1</version> <!-- optional -->
+  <normalizeSetextHeadings>true</normalizeSetextHeadings>       <!-- convert === underlines to ATX == (default: true) -->
+  <collapseConsecutiveBlankLines>true</collapseConsecutiveBlankLines> <!-- max 1 blank line (default: true) -->
+  <oneSentencePerLine>true</oneSentencePerLine>            <!-- each sentence on its own line (default: true) -->
+  <normalizeBlockDelimiters>true</normalizeBlockDelimiters>      <!-- exactly 4 characters (e.g. ----) (default: true) -->
+  <removeTrailingHeaderEqualsSign>true</removeTrailingHeaderEqualsSign> <!-- == Title == -> == Title (default: true) -->
+  <titleCase>false</titleCase>                     <!-- Title Case headings (default: false) -->
+  <removeTrailingWhitespace>true</removeTrailingWhitespace>      <!-- trim end of line (default: true) -->
+  <normalizeListBullets>false</normalizeListBullets>          <!-- - -> * (default: false) -->
+  <normalizeOrderedListMarkers>false</normalizeOrderedListMarkers>   <!-- 1. -> . (default: false) -->
+  <ensureHeadingBlankLines>true</ensureHeadingBlankLines>       <!-- blank line before/after headings (default: true) -->
+  <ensureSourceDelimiters>false</ensureSourceDelimiters>        <!-- wrap [source] in ---- (default: false) -->
+  <formatTables>true</formatTables>                  <!-- format AsciiDoc tables (default: true) -->
+  <tableLayout>AUTO</tableLayout>                   <!-- AUTO, EXPANDED, PRESERVE (default: AUTO) -->
+  <tableMaxLineWidth>120</tableMaxLineWidth>         <!-- max line width for compact table layout (default: 120) -->
+  <tableBlankLines>ALL</tableBlankLines>             <!-- NONE, HEADER, ALL, PRESERVE (default: ALL) -->
+</adocfmt>
+```
+
+Options default to `true` or `false` as shown above. This formatter is opinionated and designed to help you maintain a clean, consistent AsciiDoc structure. For example, `<oneSentencePerLine>` is a highly recommended practice in the AsciiDoc community for better version control diffs.
+
 ## SQL
 
 [code](https://github.com/diffplug/spotless/blob/main/plugin-maven/src/main/java/com/diffplug/spotless/maven/sql/Sql.java). [available steps](https://github.com/diffplug/spotless/tree/main/plugin-maven/src/main/java/com/diffplug/spotless/maven/sql).
@@ -838,11 +1080,16 @@ You can change the `emulationProfile` to one of the other [supported profiles](h
 The `pegdownExtensions` can be configured as a comma-seperated list of [constants](https://github.com/vsch/flexmark-java/blob/master/flexmark/src/main/java/com/vladsch/flexmark/parser/PegdownExtensions.java) or as a custom bitset as an integer.
 Any other `extension` can be configured using either the simple name as shown in the example or using a full-qualified class name.
 
+Arbitrary formatter options from the [flexmark-java Markdown Formatter](https://github.com/vsch/flexmark-java/wiki/Markdown-Formatter#options) can be set via `formatterOptions`. Each key is a camelCase version of the corresponding `SCREAMING_SNAKE_CASE` constant on [`com.vladsch.flexmark.formatter.Formatter`](https://github.com/vsch/flexmark-java/blob/master/flexmark/src/main/java/com/vladsch/flexmark/formatter/Formatter.java) (e.g. `rightMargin` maps to `Formatter.RIGHT_MARGIN`). Supported value types are `Integer`, `Boolean`, and `String`.
+
 ```xml
 <flexmark>
   <emulationProfile>COMMONMARK</emulationProfile>
   <pegdownExtensions>ALL,TOC</pegdownExtensions>
   <extensions>YamlFrontMatter,Emoji</extensions>
+  <formatterOptions>
+    <rightMargin>120</rightMargin>
+  </formatterOptions>
 </flexmark>
 ```
 
@@ -1202,7 +1449,7 @@ When formatting shell scripts via `shfmt`, configure `shfmt` settings via `.edit
       <include>src/**/*.table</include>
     </includes>
     <tableTestFormatter>
-      <version>1.1.1</version> <!-- optional -->
+      <version>1.1.2</version> <!-- optional -->
     </tableTestFormatter>
   </tableTest>
 </configuration>
@@ -1275,17 +1522,19 @@ List of generic configuration `parameters (type/default)`
 the build fails for any of them. You can ignore warnings using this parameter. They will still be logged in the plugin's 
 output.
 * `verify (boolean/true)`: If `true`, the content before and after formatting is parsed to an RDF model and compared for isomorphicity.   
-* `turtleFormatterVersion (string|RdfFormatterStep.LATEST_TURTLE_FORMATTER_VERSION)`: the version of turtle-formatter to use (see below).
+* `turtleFormatterVersion (string|RdfFormatterStep.LATEST_TURTLE_FORMATTER_VERSION)`: the version of Cool RDF Formatter to use (see below).
 
 ### Supported RDF formats: only TTL (at the moment)
 
-Formatting TTL is done using [turtle-formatter](https://github.com/atextor/turtle-formatter),
-which is highly configurable (have a look at the [Style Documentation](https://github.com/atextor/turtle-formatter?tab=readme-ov-file#customizing-the-style)) 
+Formatting TTL is done using [Cool RDF Formatter](https://github.com/cool-rdf/cool-rdf/tree/main/cool-rdf-formatter),
+which is highly configurable (have a look at the [Style Documentation](https://github.com/cool-rdf/cool-rdf/tree/main/cool-rdf-formatter))
 and will handle blank nodes the way you'd hope.
 
-The style options can be configured via spotless. Wherever the style wants a URI (for example, for the `predicateOrder`, you can 
-use the abbreviated form if it is a `FormattingStyle.KnownPrefix` (currently `rdf`, `rdfs`, `xsd`, `owl`, `dcterms`)
-Error messages will give you hints. To configure the TTL formatting style, pass the configuration parameters under `<turtle>`
+The style options can be configured via spotless. Wherever the style wants a URI (for example, for the `predicateOrder`, you can
+use the abbreviated form if it is a known `RdfPrefix` from Cool RDF's `Prefixes` enum.
+Error messages will give you hints. To configure the TTL formatting style, pass the configuration parameters under `<turtle>`.
+For example, Cool RDF Formatter versions which support `preserveBlankNodeLabelsAndOrdering` (default true) can set it with
+`<preserveBlankNodeLabelsAndOrdering>false</preserveBlankNodeLabelsAndOrdering>`.Set it to `false`, to use Cool RDF's default behavior (stable blank node ordering).
 
 ### Examples
 Minimal:
@@ -1309,10 +1558,11 @@ Configuring some generic and TTL options:
     <format>
       <failOnWarning>false</failOnWarning>
       <verify>false</verify>
-      <turtleFormatterVersion>1.2.13</turtleFormatterVersion>
+      <turtleFormatterVersion>2.0.0</turtleFormatterVersion>
       <turtle>
         <alignPrefixes>RIGHT</alignPrefixes>
         <enableDoubleFormatting>true</enableDoubleFormatting>
+        <preserveBlankNodeLabelsAndOrdering>false</preserveBlankNodeLabelsAndOrdering>
       </turtle>
     </format>
   </rdf>
@@ -1321,7 +1571,7 @@ Configuring some generic and TTL options:
 ### Libraries and versions
 
 RDF parsing is done via [Apache Jena](https://jena.apache.org/) in the version that
-[turtle-formatter](https://github.com/atextor/turtle-formatter) depends on (not necessarily the latest).
+[Cool RDF Formatter](https://github.com/cool-rdf/cool-rdf/tree/main/cool-rdf-formatter) depends on (not necessarily the latest).
 
 ## Protobuf
 
@@ -1888,6 +2138,25 @@ Some files have fixed header lines (e.g. `<?xml version="1.0" ...` in XMLs, or `
 
 To define what lines to skip at the beginning of such files, fill the `skipLinesMatching` option with a regular expression that matches them (e.g. `<skipLinesMatching>^#!.+?$</skipLinesMatching>` to skip shebangs).
 
+### Skip headers and multiple license headers
+
+Sometimes it may be necessary to disable a license rule for specific files, or to maintain dual licenses.
+
+To define alternate replacements:
+
+```xml
+<licenseHeader>
+    <name>PrimaryHeaderLicense</name>
+    <content>/** Base License Header */</content>
+    <onlyIfContentMatches>Best</onlyIfContentMatches>
+</licenseHeader>
+<licenseHeader>
+  <name>SecondaryHeaderLicense</name>
+  <content>/** Alternate License Header */</content>
+  <onlyIfContentMatches>.*Test.+</onlyIfContentMatches>
+</licenseHeader>
+```
+
 <a name="invisible"></a>
 
 <a name="ratchet"></a>
@@ -2006,12 +2275,23 @@ You can easily set the line endings of different files using [a `.gitattributes`
 
 <a name="enforceCheck"></a>
 
-## Disabling warnings and error messages
+## Disabling Spotless goals
 
-By default, `spotless:check` is bound to the `verify` phase.  You might want to disable this behavior.  We [recommend against this](https://github.com/diffplug/spotless/issues/79#issuecomment-290844602), but it's easy to do if you'd like:
+By default, `spotless:check` is bound to the `verify` phase. You might want to disable Spotless for some builds. We [recommend against this](https://github.com/diffplug/spotless/issues/79#issuecomment-290844602), but the following properties are available:
 
-- set `-Dspotless.check.skip=true` at the command line
-- set `spotless.check.skip` to `true` in the `<properties>` section of the `pom.xml`
+| Property | Scope | Effect |
+| --- | --- | --- |
+| `spotless.skip` | `spotless:check` and `spotless:apply` | Skips both formatting goals |
+| `spotless.check.skip` | `spotless:check` only | Skips only the check goal |
+| `spotless.apply.skip` | `spotless:apply` only | Skips only the apply goal |
+
+You can set them at the command line or in the `<properties>` section of the `pom.xml`:
+
+- `-Dspotless.skip=true` / `<spotless.skip>true</spotless.skip>` — skip both `spotless:check` and `spotless:apply`
+- `-Dspotless.check.skip=true` / `<spotless.check.skip>true</spotless.check.skip>` — skip only `spotless:check` (including when it is bound to `verify`)
+- `-Dspotless.apply.skip=true` / `<spotless.apply.skip>true</spotless.apply.skip>` — skip only `spotless:apply`
+
+`spotless.check.skip` does **not** skip `spotless:apply`, and `spotless.apply.skip` does **not** skip `spotless:check`. Use `spotless.skip` when you want both. These properties do **not** affect `spotless:install-git-pre-push-hook`.
 
 ### Suppressing lint errors
 
