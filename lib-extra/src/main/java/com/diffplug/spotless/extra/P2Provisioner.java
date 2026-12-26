@@ -79,7 +79,7 @@ public interface P2Provisioner {
 					classpath.addAll(mavenProvisioner.provisionWithTransitives(false, mavenDeps));
 					classpath.addAll(query.getJarsNotOnMavenCentral());
 					// Maven Central bundles can contain Bundle-ClassPath jars too (e.g. JDT's jdimodel.jar).
-					return NestedJarClasspath.complete(classpath);
+					return NestedJarClasspath.complete(classpath, cacheDirectory);
 				} catch (Exception e) {
 					throw new IOException("Failed to provision P2 dependencies", e);
 				}

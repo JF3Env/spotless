@@ -17,8 +17,11 @@ package com.diffplug.spotless.extra;
 
 import java.io.File;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+
+import javax.annotation.Nullable;
 
 import dev.equo.solstice.NestedJars;
 import dev.equo.solstice.p2.CacheLocations;
@@ -28,10 +31,27 @@ final class NestedJarClasspath {
 	private NestedJarClasspath() {}
 
 	static List<File> complete(Collection<File> classpath) {
-		var complete = new LinkedHashSet<>(classpath);
-		for (var nested : NestedJars.inFiles(classpath).extractAllNestedJars(CacheLocations.p2nestedJars())) {
-			complete.add(nested.getValue());
+		return complete(classpath, null);
+	}
+
+	static List<File> complete(Collection<File> classpath, @Nullable File cacheDirectory) {
+		// Serialize extraction with P2Provisioner because Solstice's nested-jar cache is shared on disk.
+		synchronized (P2Provisioner.class) {
+			File nestedJarsDir = cacheDirectory != null
+					? new File(cacheDirectory, NestedJars.DIR)
+					: CacheLocations.p2nestedJars();
+			var complete = new LinkedHashSet<>(classpath);
+			var seenNames = new HashSet<String>();
+			for (File jar : classpath) {
+				seenNames.add(jar.getName());
+			}
+			for (var nested : NestedJars.inFiles(classpath).extractAllNestedJars(nestedJarsDir)) {
+				File extracted = nested.getValue();
+				if (seenNames.add(extracted.getName())) {
+					complete.add(extracted);
+				}
+			}
+			return List.copyOf(complete);
 		}
-		return List.copyOf(complete);
 	}
 }

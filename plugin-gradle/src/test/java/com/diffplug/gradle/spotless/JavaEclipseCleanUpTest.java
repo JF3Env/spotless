@@ -167,10 +167,12 @@ class JavaEclipseCleanUpTest extends GradleIntegrationHarness {
 		for (String name : names) {
 			assertFile("src/main/java/" + name + ".java").sameAsResource("java/eclipse/cleanup/" + name + ".clean");
 		}
-		// Verify reuse with stable source files after the initial formatting pass.
+		// Verify configuration-cache reuse actually executes the deserialized cleanup step.
 		gradleRunner().withArguments("compileJava", "--configuration-cache").build();
+		setFile("src/main/java/PatternInstanceof.java").toResource("java/eclipse/cleanup/PatternInstanceof.test");
 		String output = gradleRunner().withArguments("compileJava", "--configuration-cache").build().getOutput();
 		assertThat(output).contains("Reusing configuration cache.");
+		assertFile("src/main/java/PatternInstanceof.java").sameAsResource("java/eclipse/cleanup/PatternInstanceof.clean");
 	}
 
 	@Test

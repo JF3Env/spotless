@@ -54,8 +54,8 @@ public final class StubCompilationUnit extends CompilationUnit {
 		// owner must be non-null — JavaElement.hashCode() is final and dereferences it via
 		// calculateHashCode().
 		super(parent, Objects.requireNonNull(unitName, "unitName"), DefaultWorkingCopyOwner.PRIMARY);
-		this.buffer = new StubBuffer(Objects.requireNonNull(source, "source"));
-		this.fakeFile = StubProxies.createFakeFile();
+		this.buffer = new StubBuffer(Objects.requireNonNull(source, "source"), this);
+		this.fakeFile = StubProxies.createFakeFile(unitName, getJavaProject().getProject());
 		this.unitName = unitName;
 	}
 
@@ -97,5 +97,11 @@ public final class StubCompilationUnit extends CompilationUnit {
 	@Override
 	public IResource getResource() {
 		return fakeFile;
+	}
+
+	/** Avoids opening the synthetic project during NLS/structure checks. */
+	@Override
+	public boolean isStructureKnown() {
+		return true;
 	}
 }

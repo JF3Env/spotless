@@ -73,9 +73,28 @@ class UnitNameInferrerTest {
 	}
 
 	@Test
-	void publicStaticNestedClassFollowedByOuter() throws Exception {
-		// First public-static type wins
-		assertThat(infer("public static class Inner {} class Outer {}")).isEqualTo("Inner.java");
+	void staticNestedClassIsNotMistakenForTopLevelPublicType() throws Exception {
+		assertThat(infer("class Outer { public static class Inner {} }")).isEqualTo(CleanUpConstants.DEFAULT_UNIT_NAME);
+	}
+
+	@Test
+	void publicAnnotationInterfaceAndReorderedModifiersAndComments() throws Exception {
+		assertThat(infer("public @interface MyAnno {}")).isEqualTo("MyAnno.java");
+		assertThat(infer("final public class Reordered {}")).isEqualTo("Reordered.java");
+		assertThat(infer("/** Example: public class Wrong {} */\n// public class AlsoWrong {}\npublic class Real$Name_é {}"))
+				.isEqualTo("Real$Name_é.java");
+	}
+
+	@Test
+	void resolvePrefersRealJavaFileNameAndFallsBackToInference() {
+		assertThat(UnitNameInferrer.resolve("package com.example;", new java.io.File("src/package-info.java")))
+				.isEqualTo("package-info.java");
+		assertThat(UnitNameInferrer.resolve("module my.mod {}", new java.io.File("module-info.java")))
+				.isEqualTo("module-info.java");
+		assertThat(UnitNameInferrer.resolve("public class Fallback {}", new java.io.File("README.txt")))
+				.isEqualTo("Fallback.java");
+		assertThat(UnitNameInferrer.resolve("public class Fallback {}", null))
+				.isEqualTo("Fallback.java");
 	}
 
 	@Test

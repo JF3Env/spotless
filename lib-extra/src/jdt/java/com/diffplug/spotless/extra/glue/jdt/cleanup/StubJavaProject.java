@@ -33,6 +33,7 @@ import com.diffplug.spotless.extra.glue.jdt.SuppressFBWarnings;
 final class StubJavaProject extends JavaProject {
 
 	static final StubJavaProject INSTANCE = new StubJavaProject(CleanUpConstants.DEFAULT_COMPILER_OPTIONS);
+	private static final Map<String, String> DEFAULT_JAVA_CORE_OPTIONS = Map.copyOf(JavaCore.getOptions());
 	private final Map<String, String> compilerOptions;
 
 	StubJavaProject(Map<String, String> compilerOptions) {
@@ -49,9 +50,9 @@ final class StubJavaProject extends JavaProject {
 	@Override
 	public Map<String, String> getOptions(boolean inheritJavaCoreOptions) {
 		if (!inheritJavaCoreOptions) {
-			return compilerOptions;
+			return new HashMap<>(compilerOptions);
 		}
-		Map<String, String> merged = new HashMap<>(JavaCore.getOptions());
+		Map<String, String> merged = new HashMap<>(DEFAULT_JAVA_CORE_OPTIONS);
 		merged.putAll(compilerOptions);
 		return merged;
 	}
@@ -64,7 +65,7 @@ final class StubJavaProject extends JavaProject {
 			return option;
 		}
 		if (inheritJavaCoreOptions) {
-			return JavaCore.getOptions().get(optionName);
+			return DEFAULT_JAVA_CORE_OPTIONS.get(optionName);
 		}
 		return null;
 	}

@@ -238,6 +238,33 @@ class EclipseJdtCleanUpImplTest {
 		}
 	}
 
+	@Test
+	void skipsInactiveCleanUpsWithoutParsingAst() {
+		RecordingCleanUp inactive = new RecordingCleanUp() {
+			@Override
+			public CleanUpRequirements getRequirements() {
+				return new CleanUpRequirements(false, false, false, null);
+			}
+		};
+		RecordingCleanUp active = new RecordingCleanUp();
+		RecordingCleanUp nullReq = new RecordingCleanUp() {
+			@Override
+			public CleanUpRequirements getRequirements() {
+				return null;
+			}
+		};
+		assertThat(impl(enabledProfile(), inactive, active, nullReq).cleanUp("class Foo {}", null))
+				.isEqualTo("class Foo {}");
+		assertThat(inactive.source).isNull();
+		assertThat(active.source).isEqualTo("class Foo {}");
+	}
+
+	@Test
+	void threeArgConstructorAcceptsEmptyProfileWithoutBootstrapping() {
+		EclipseJdtCleanUpImpl cleanup = new EclipseJdtCleanUpImpl(new Properties(), Map.of(), path -> {});
+		assertThat(cleanup.cleanUp("class Foo {}", null)).isEqualTo("class Foo {}");
+	}
+
 	private static class RecordingCleanUp implements ICleanUp {
 		CleanUpOptions options;
 		String source;

@@ -51,9 +51,12 @@ class P2ProvisionerTest {
 		when(query.getJarsOnMavenCentral()).thenReturn(fromMavenCentral ? List.of("fixture:bundle:1") : List.of());
 		when(query.getJarsNotOnMavenCentral()).thenReturn(fromMavenCentral ? List.of() : List.of(bundle));
 		when(maven.provisionWithTransitives(eq(false), anyCollection())).thenReturn(fromMavenCentral ? Set.of(bundle) : Set.of());
-		var classpath = P2Provisioner.createDefault().provisionP2Dependencies(P2ModelWrapper.wrap(model), maven, null);
+		var cacheDir = directory.resolve("p2-cache").toFile();
+		var otherCacheDir = directory.resolve("other-p2-cache").toFile();
+		var classpath = P2Provisioner.createDefault().provisionP2Dependencies(P2ModelWrapper.wrap(model), maven, cacheDir);
 		assertThat(classpath).contains(bundle).doesNotHaveDuplicates();
-		assertThat(NestedJarClasspath.complete(classpath)).containsExactlyElementsOf(classpath);
+		assertThat(NestedJarClasspath.complete(classpath, cacheDir)).containsExactlyElementsOf(classpath);
+		assertThat(NestedJarClasspath.complete(classpath, otherCacheDir)).containsExactlyElementsOf(classpath);
 		var urls = new ArrayList<URL>();
 		for (var jar : classpath) {
 			urls.add(jar.toURI().toURL());

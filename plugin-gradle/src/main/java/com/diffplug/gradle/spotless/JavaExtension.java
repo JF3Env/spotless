@@ -541,6 +541,11 @@ public class JavaExtension extends FormatExtension implements HasBuiltinDelimite
 			return this;
 		}
 
+		/** Fails the build on ignored actions. */
+		public EclipseCleanUpConfig strict() {
+			return strict(true);
+		}
+
 		/** Fails the build on ignored actions; the default is to warn and continue. */
 		public EclipseCleanUpConfig strict(boolean strict) {
 			builder.setStrict(strict);
@@ -556,12 +561,20 @@ public class JavaExtension extends FormatExtension implements HasBuiltinDelimite
 			return this;
 		}
 
-		/** Overrides the cache directory used by the Equo P2 provisioner. */
-		public EclipseCleanUpConfig withCacheDirectory(File cacheDirectory) {
+		/**
+		 * Overrides the directory used to cache the P2 dependencies fetched by Equo/Solstice.
+		 * Resolves paths relative to the project directory, matching {@link EclipseConfig#cacheDirectory(Object)}.
+		 */
+		public EclipseCleanUpConfig cacheDirectory(Object cacheDirectory) {
 			Objects.requireNonNull(cacheDirectory, "cacheDirectory");
-			builder.setCacheDirectory(cacheDirectory);
+			builder.setCacheDirectory(getProject().file(cacheDirectory));
 			replaceStep(builder.build());
 			return this;
+		}
+
+		/** Alias for {@link #cacheDirectory(Object)} accepting a {@link File}. */
+		public EclipseCleanUpConfig withCacheDirectory(File cacheDirectory) {
+			return cacheDirectory(cacheDirectory);
 		}
 
 		/** Switches to a different Eclipse JDT version after construction. */

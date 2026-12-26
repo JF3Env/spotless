@@ -30,18 +30,11 @@ public final class CleanUpConstants {
 
 	private CleanUpConstants() {}
 
-	// -------------------------------------------------------------------------
-	// Java source compliance defaults.
-	// -------------------------------------------------------------------------
-
 	/** Default Java source/target/compliance level when javaVersion is omitted. */
 	public static final String JAVA_LEVEL = "17";
 
 	/** Compiler options seeded for every cleanup AST. Immutable. */
-	public static final Map<String, String> DEFAULT_COMPILER_OPTIONS = Map.of(
-			JavaCore.COMPILER_SOURCE, JAVA_LEVEL,
-			JavaCore.COMPILER_COMPLIANCE, JAVA_LEVEL,
-			JavaCore.COMPILER_CODEGEN_TARGET_PLATFORM, JAVA_LEVEL);
+	public static final Map<String, String> DEFAULT_COMPILER_OPTIONS = optionsFor(JAVA_LEVEL);
 
 	/** Validate against the selected JDT's capabilities rather than the host JVM's version. */
 	public static Map<String, String> compilerOptions(String version) {
@@ -51,15 +44,16 @@ public final class CleanUpConstants {
 					+ " is not supported by the selected Eclipse JDT; supported versions: "
 					+ JavaCore.getAllJavaSourceVersionsSupportedByCompiler());
 		}
+		return optionsFor(jdtVersion);
+	}
+
+	private static Map<String, String> optionsFor(String jdtVersion) {
 		return Map.of(
 				JavaCore.COMPILER_SOURCE, jdtVersion,
 				JavaCore.COMPILER_COMPLIANCE, jdtVersion,
-				JavaCore.COMPILER_CODEGEN_TARGET_PLATFORM, jdtVersion);
+				JavaCore.COMPILER_CODEGEN_TARGET_PLATFORM, jdtVersion,
+				JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.ENABLED);
 	}
-
-	// -------------------------------------------------------------------------
-	// Synthetic identity values used by the stub Eclipse model — never user-visible.
-	// -------------------------------------------------------------------------
 
 	/** File name advertised on the synthetic compilation unit when the source has no public type. */
 	public static final String DEFAULT_UNIT_NAME = "CleanUpUnit.java";
@@ -70,15 +64,8 @@ public final class CleanUpConstants {
 	/** Temp dir prefix used when the Solstice runtime needs an instance area on disk. */
 	public static final String INSTANCE_AREA_PREFIX = "spotless-jdt-cleanup";
 
-	// -------------------------------------------------------------------------
-	// OSGi bundle symbolic names referenced by the Solstice bootstrap.
-	//
-	// The same list is duplicated in EclipseJdtCleanUpStep#REQUIRED_BUNDLES (main
-	// source set) because the jdt source set runs inside an isolated P2 classloader
-	// and cannot import classes from main. EclipseJdtCleanUpStepTest has a guard
-	// test that fails the build if the two lists drift.
-	// -------------------------------------------------------------------------
-
+	// Duplicated in EclipseJdtCleanUpStep#REQUIRED_BUNDLES across isolated classloaders;
+	// EclipseJdtCleanUpStepTest#requiredBundlesAreInSync prevents drift.
 	public static final String BUNDLE_FELIX_SCR = "org.apache.felix.scr";
 	public static final String BUNDLE_EQUINOX_PREFERENCES = "org.eclipse.equinox.preferences";
 	public static final String BUNDLE_CORE_RUNTIME = "org.eclipse.core.runtime";
@@ -94,29 +81,14 @@ public final class CleanUpConstants {
 			BUNDLE_CORE_RUNTIME,
 			BUNDLE_EQUINOX_PREFERENCES);
 
-	// JDT-UI preference defaults seeded into the InstanceScope so that
-	// CodeStyleConfiguration.configureImportRewrite() does not NPE when looking
-	// up missing keys (the org.eclipse.jdt.ui bundle is intentionally absent).
-	// -------------------------------------------------------------------------
-
+	// Seeded into InstanceScope because org.eclipse.jdt.ui is intentionally absent.
 	public static final String PREF_NODE_JDT_MANIPULATION = "org.eclipse.jdt.core.manipulation";
 	public static final String PREF_KEY_IMPORT_ORDER = "org.eclipse.jdt.ui.importorder";
 	public static final String PREF_KEY_ONDEMAND_THRESHOLD = "org.eclipse.jdt.ui.ondemandthreshold";
 	public static final String PREF_KEY_STATIC_ONDEMAND_THRESHOLD = "org.eclipse.jdt.ui.staticondemandthreshold";
-
-	/** Default import order — matches Eclipse IDE shipped defaults. */
 	public static final String DEFAULT_IMPORT_ORDER = "java;javax;org;com";
-
-	/** Default on-demand threshold — number of imports before "*" is used. */
 	public static final String DEFAULT_ONDEMAND_THRESHOLD = "99";
 
-	// -------------------------------------------------------------------------
-	// Profile XML keys.
-	// -------------------------------------------------------------------------
-
-	/**
-	 * Profile key that triggers Eclipse's internal formatter. Forced to {@code false} because
-	 * Spotless manages formatting via a dedicated step.
-	 */
+	/** Profile key forced to {@code false} because Spotless manages formatting separately. */
 	public static final String FORMAT_SOURCE_CODE_KEY = "cleanup.format_source_code";
 }

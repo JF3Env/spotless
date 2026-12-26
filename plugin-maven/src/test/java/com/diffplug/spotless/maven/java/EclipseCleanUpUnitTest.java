@@ -95,14 +95,19 @@ class EclipseCleanUpUnitTest {
 	// =========================================================================
 
 	@Test
-	void initCapturesLocalRepositoryBasedir() throws Exception {
+	void initUsesDefaultP2CacheDirectoryWhenUnsetAndPreservesExplicitValue() throws Exception {
 		EclipseCleanUp mojo = new EclipseCleanUp();
 		File localRepo = new File(workDir, "fake-m2");
 		assertThat(localRepo.mkdirs()).isTrue();
 		RepositorySystemSession session = mock(RepositorySystemSession.class);
 		when(session.getLocalRepository()).thenReturn(new LocalRepository(localRepo));
 		mojo.init(session);
-		assertThat(getField(mojo, "cacheDirectory")).isEqualTo(localRepo);
+		assertThat(getField(mojo, "cacheDirectory")).isEqualTo(new File(localRepo, "dev/equo/p2-data"));
+
+		File customCache = new File(workDir, "custom-p2");
+		setField(mojo, "cacheDirectory", customCache);
+		mojo.init(session);
+		assertThat(getField(mojo, "cacheDirectory")).isEqualTo(customCache);
 	}
 
 	// =========================================================================
@@ -303,6 +308,18 @@ class EclipseCleanUpUnitTest {
 		String joined = invokeToPropertyLines(in).get(0);
 		long newlineCount = joined.chars().filter(c -> c == '\n').count();
 		assertThat(newlineCount).isEqualTo(3);
+	}
+
+	@Test
+	void toPropertyLinesEscapesSpecialCharactersAndHandlesNullValues() throws Exception {
+		Map<String, String> in = new LinkedHashMap<>();
+		in.put("key=with:space ", "a\\b\nc\rd\te");
+		in.put("empty.tag", null);
+		String rendered = invokeToPropertyLines(in).get(0);
+		java.util.Properties parsed = new java.util.Properties();
+		parsed.load(new java.io.StringReader(rendered));
+		assertThat(parsed.getProperty("key=with:space ")).isEqualTo("a\\b\nc\rd\te");
+		assertThat(parsed.getProperty("empty.tag")).isEmpty();
 	}
 
 	// =========================================================================

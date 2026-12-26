@@ -30,30 +30,36 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.URISyntaxException;
 import java.net.URLClassLoader;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
+import org.eclipse.jdt.core.manipulation.JavaManipulation;
+import org.eclipse.jdt.internal.core.manipulation.CodeTemplateContextType;
+import org.eclipse.jface.text.templates.Template;
 import org.eclipse.osgi.internal.location.EquinoxLocations;
+import org.eclipse.text.templates.ContextTypeRegistry;
+import org.eclipse.text.templates.TemplatePersistenceData;
+import org.eclipse.text.templates.TemplateStoreCore;
 import org.osgi.framework.Constants;
 import org.osgi.service.prefs.BackingStoreException;
 
 import dev.equo.solstice.NestedJars;
 import dev.equo.solstice.ShimIdeBootstrapServices;
 import dev.equo.solstice.Solstice;
-import dev.equo.solstice.p2.CacheLocations;
 
 /**
  * Bootstraps the Equo Solstice OSGi runtime so that {@link Platform} services
@@ -79,77 +85,113 @@ public final class SolsticeBootstrap {
 	 * @throws IllegalStateException if the bootstrap fails on the first invocation
 	 */
 	public static void ensureBootstrapped() {
+		ensureBootstrapped(SolsticeBootstrap::registerInstanceAreaCleanup);
+	}
+
+	/** Returns a one-shot bootstrap action wired to {@code instanceAreaRegistrar}. */
+	public static Runnable bootstrapper(Consumer<Path> instanceAreaRegistrar) {
+		Objects.requireNonNull(instanceAreaRegistrar, "instanceAreaRegistrar");
+		return () -> ensureBootstrapped(instanceAreaRegistrar);
+	}
+
+	/**
+	 * Boots the Solstice OSGi runtime and delegates deletion of the temporary instance area to
+	 * {@code instanceAreaRegistrar} (typically owned by the host classloader so no JVM shutdown
+	 * hook retains a reference to the isolated P2 classloader).
+	 */
+	public static void ensureBootstrapped(Consumer<Path> instanceAreaRegistrar) {
+		Objects.requireNonNull(instanceAreaRegistrar, "instanceAreaRegistrar");
 		synchronized (BOOTSTRAP_LOCK) {
 			if (bootstrapped) {
 				return;
 			}
+			Path instanceArea;
 			try {
-				startSolstice();
-				initialiseJavaManipulationPreferenceNodeId();
-				seedJdtUiImportPreferences();
-				bootstrapped = true;
+				instanceArea = startSolstice();
 			} catch (IOException e) {
 				throw new IllegalStateException(
 						"Failed to bootstrap Equo Solstice runtime for Eclipse JDT clean up", e);
 			}
+			try {
+				initialiseJavaManipulationPreferenceNodeId();
+				seedJdtUiImportPreferences();
+				instanceAreaRegistrar.accept(instanceArea);
+				bootstrapped = true;
+			} catch (RuntimeException | Error e) {
+				deleteQuietly(instanceArea);
+				throw e;
+			}
 		}
 	}
 
-	private static void startSolstice() throws IOException {
-		NestedJars.setToWarnOnly();
-		var nested = NestedJars.onClassPath();
-		nested.confirmAllNestedJarsArePresentOnClasspath(nestedJarCacheDirectory(nested));
-
-		Solstice solstice = Solstice.findBundlesOnClasspath();
-		solstice.warnAndModifyManifestsToFix();
-
+	private static Path startSolstice() throws IOException {
 		Path instanceArea = Files.createTempDirectory(INSTANCE_AREA_PREFIX);
-		registerInstanceAreaCleanup(instanceArea);
-		Path configurationArea = Files.createDirectory(instanceArea.resolve("configuration"));
-		Map<String, String> props = Map.of(
-				"osgi.nl", "en_US",
-				Constants.FRAMEWORK_STORAGE_CLEAN, Constants.FRAMEWORK_STORAGE_CLEAN_ONFIRSTINIT,
-				// Configure Eclipse's default location rather than Solstice's explicit instance-area property.
-				// Solstice 1.8.2 URL-encodes the latter into a relative JarUrlResolver directory in the cwd.
-				EquinoxLocations.PROP_INSTANCE_AREA_DEFAULT, instanceArea.toUri().toString(),
-				EquinoxLocations.PROP_CONFIG_AREA_DEFAULT, configurationArea.toUri().toString());
+		try {
+			NestedJars.setToWarnOnly();
+			var nested = NestedJars.onClassPath();
+			File nestedDir = nestedJarCacheDirectory(nested, instanceArea);
+			nested.confirmAllNestedJarsArePresentOnClasspath(nestedDir);
 
-		// ShimStorage expects a filesystem path, not a file URL. Keep explicit location properties
-		// out of ShimIdeBootstrapServices, whose Solstice 1.8.2 resolver encodes them relative to cwd.
-		Map<String, String> storageProps = new HashMap<>(props);
-		storageProps.put(EquinoxLocations.PROP_CONFIG_AREA, configurationArea.toString());
-		solstice.openShim(storageProps);
-		ShimIdeBootstrapServices.apply(props, solstice.getContext());
-		// Declarative Services so DS-component bundles activate properly.
-		solstice.start(BUNDLE_FELIX_SCR);
-		// Activating every non-lazy bundle lets the equinox preferences activator register
-		// IPreferencesService and the JDT activators register JavaModelManager etc.
-		solstice.startAllWithLazy(false);
-		// Belt and braces — explicitly request the bundles we depend on in case any was lazy.
-		// Drift between this list and EclipseJdtCleanUpStep#REQUIRED_BUNDLES is guarded by
-		// EclipseJdtCleanUpStepTest#requiredBundlesAreInSync.
-		for (String bundle : REQUIRED_BUNDLES) {
-			solstice.start(bundle);
+			Solstice solstice = Solstice.findBundlesOnClasspath();
+			solstice.warnAndModifyManifestsToFix();
+
+			Path configurationArea = Files.createDirectory(instanceArea.resolve("configuration"));
+			Map<String, String> props = Map.of(
+					"osgi.nl", "en_US",
+					Constants.FRAMEWORK_STORAGE_CLEAN, Constants.FRAMEWORK_STORAGE_CLEAN_ONFIRSTINIT,
+					// Configure Eclipse's default location rather than Solstice's explicit instance-area property.
+					// Solstice 1.8.2 URL-encodes the latter into a relative JarUrlResolver directory in the cwd.
+					EquinoxLocations.PROP_INSTANCE_AREA_DEFAULT, instanceArea.toUri().toString(),
+					EquinoxLocations.PROP_CONFIG_AREA_DEFAULT, configurationArea.toUri().toString());
+
+			// ShimStorage expects a filesystem path, not a file URL. Keep explicit location properties
+			// out of ShimIdeBootstrapServices, whose Solstice 1.8.2 resolver encodes them relative to cwd.
+			Map<String, String> storageProps = new HashMap<>(props);
+			storageProps.put(EquinoxLocations.PROP_CONFIG_AREA, configurationArea.toString());
+			solstice.openShim(storageProps);
+			ShimIdeBootstrapServices.apply(props, solstice.getContext());
+			// Declarative Services so DS-component bundles activate properly.
+			solstice.start(BUNDLE_FELIX_SCR);
+			// Activating every non-lazy bundle lets the equinox preferences activator register
+			// IPreferencesService and the JDT activators register JavaModelManager etc.
+			solstice.startAllWithLazy(false);
+			// Belt and braces — explicitly request the bundles we depend on in case any was lazy.
+			// Drift between this list and EclipseJdtCleanUpStep#REQUIRED_BUNDLES is guarded by
+			// EclipseJdtCleanUpStepTest#requiredBundlesAreInSync.
+			for (String bundle : REQUIRED_BUNDLES) {
+				solstice.start(bundle);
+			}
+			return instanceArea;
+		} catch (IOException | RuntimeException | Error e) {
+			deleteQuietly(instanceArea);
+			throw e;
 		}
 	}
 
-	private static File nestedJarCacheDirectory(NestedJars.OnClassPath nested) throws IOException {
-		File fallback = CacheLocations.p2nestedJars();
+	private static File nestedJarCacheDirectory(NestedJars.OnClassPath nested, Path instanceArea) throws IOException {
+		// Probe into a private temp subdir instead of CacheLocations.p2nestedJars() so bootstrap
+		// never writes to $HOME (which may be read-only or shared across concurrent builds).
+		Path probeDir = Files.createDirectory(instanceArea.resolve("nested-jars-probe"));
+		File fallback = probeDir.toFile();
 		if (!(SolsticeBootstrap.class.getClassLoader() instanceof URLClassLoader loader)) {
 			return fallback;
 		}
 		var classpath = new ArrayList<File>();
 		for (var url : loader.getURLs()) {
-			if (url.getProtocol().equals("file")) {
+			if ("file".equals(url.getProtocol())) {
 				try {
-					classpath.add(new File(url.toURI()));
-				} catch (URISyntaxException exception) {
+					classpath.add(Path.of(url.toURI()).toFile());
+				} catch (URISyntaxException | IllegalArgumentException exception) {
 					throw new IOException("Invalid formatter classpath URL: " + url, exception);
 				}
 			}
 		}
 		var required = nested.extractAllNestedJars(fallback).stream().map(entry -> entry.getValue().getName()).toList();
-		return nestedJarCacheDirectory(classpath, required, fallback);
+		File resolved = nestedJarCacheDirectory(classpath, required, fallback);
+		if (!resolved.equals(fallback)) {
+			deleteQuietly(probeDir);
+		}
+		return resolved;
 	}
 
 	static File nestedJarCacheDirectory(Collection<File> classpath, List<String> required, File fallback) {
@@ -167,38 +209,39 @@ public final class SolsticeBootstrap {
 	}
 
 	/**
-	 * Registers a JVM shutdown hook that recursively deletes {@code instanceArea}. Long-lived
-	 * Gradle daemons would otherwise accumulate {@code spotless-jdt-cleanup*} directories in the
-	 * temp folder until the OS reclaims them.
+	 * Fallback JVM shutdown hook used only when {@link #ensureBootstrapped()} is called directly
+	 * without a host-managed cleanup registrar.
 	 */
 	private static void registerInstanceAreaCleanup(Path instanceArea) {
-		Runtime.getRuntime().addShutdownHook(new Thread(instanceAreaCleanup(instanceArea), "spotless-jdt-cleanup-tempdir-cleanup"));
+		Thread hook = new Thread(instanceAreaCleanup(instanceArea), "spotless-jdt-cleanup-tempdir-cleanup");
+		hook.setContextClassLoader(null);
+		Runtime.getRuntime().addShutdownHook(hook);
+	}
+
+	private static void deleteQuietly(Path directory) {
+		if (directory != null) {
+			instanceAreaCleanup(directory).run();
+		}
 	}
 
 	static Runnable instanceAreaCleanup(Path instanceArea) {
-		// Maven can close the formatter's classloader before JVM shutdown. Load the visitor now,
-		// while its bytecode is still available, rather than trying to load it inside the hook.
-		SimpleFileVisitor<Path> visitor = new SimpleFileVisitor<Path>() {
-			@Override
-			public FileVisitResult visitFile(Path f, BasicFileAttributes attrs) throws IOException {
-				Files.deleteIfExists(f);
-				return FileVisitResult.CONTINUE;
-			}
-
-			@Override
-			public FileVisitResult postVisitDirectory(Path d, IOException exc) throws IOException {
-				Files.deleteIfExists(d);
-				return FileVisitResult.CONTINUE;
+		// Maven can close the formatter's classloader before JVM shutdown. Bind the delete lambda
+		// eagerly while bytecode is still reachable rather than resolving an inner class in the hook.
+		Consumer<Path> deleteEntry = path -> {
+			try {
+				Files.deleteIfExists(path);
+			} catch (IOException ignored) {
+				// Best-effort: continue cleaning sibling entries if one handle is locked.
 			}
 		};
 		return () -> {
-			try {
-				if (!Files.exists(instanceArea)) {
-					return;
-				}
-				Files.walkFileTree(instanceArea, visitor);
+			if (!Files.exists(instanceArea)) {
+				return;
+			}
+			try (Stream<Path> paths = Files.walk(instanceArea)) {
+				paths.sorted(Comparator.reverseOrder()).forEach(deleteEntry);
 			} catch (IOException ignored) {
-				// shutdown-hook best-effort; nothing actionable on failure
+				// Shutdown-hook best-effort; nothing actionable on failure.
 			}
 		};
 	}
@@ -218,7 +261,7 @@ public final class SolsticeBootstrap {
 				nodeIdField.set(null, PREF_NODE_JDT_MANIPULATION);
 			}
 		} catch (ReflectiveOperationException e) {
-			LOGGER.log(Level.FINE, e,
+			LOGGER.log(Level.WARNING, e,
 					() -> "Could not verify JavaManipulation.fgPreferenceNodeId after Solstice bootstrap");
 		}
 	}
@@ -237,6 +280,7 @@ public final class SolsticeBootstrap {
 			node.put(PREF_KEY_IMPORT_ORDER, DEFAULT_IMPORT_ORDER);
 			node.put(PREF_KEY_ONDEMAND_THRESHOLD, DEFAULT_ONDEMAND_THRESHOLD);
 			node.put(PREF_KEY_STATIC_ONDEMAND_THRESHOLD, DEFAULT_ONDEMAND_THRESHOLD);
+			seedCodeTemplates(node);
 			try {
 				node.flush();
 			} catch (BackingStoreException ignored) {
@@ -244,8 +288,27 @@ public final class SolsticeBootstrap {
 				// best-effort.
 			}
 		} catch (RuntimeException e) {
-			LOGGER.log(Level.FINE, e,
+			LOGGER.log(Level.WARNING, e,
 					() -> "Could not seed default JDT-UI import preferences; cleanups using import rewrite may fail");
+		}
+	}
+
+	private static void seedCodeTemplates(IEclipsePreferences node) {
+		if (JavaManipulation.getCodeTemplateContextRegistry() == null) {
+			ContextTypeRegistry registry = new ContextTypeRegistry();
+			CodeTemplateContextType.registerContextTypes(registry);
+			JavaManipulation.setCodeTemplateContextRegistry(registry);
+		}
+		if (JavaManipulation.getCodeTemplateStore() == null) {
+			TemplateStoreCore store = new TemplateStoreCore(
+					JavaManipulation.getCodeTemplateContextRegistry(), node, "org.eclipse.jdt.ui.text.custom_code_templates");
+			store.add(new TemplatePersistenceData(
+					new Template(CodeTemplateContextType.METHODSTUB_ID, "", CodeTemplateContextType.METHODBODY_CONTEXTTYPE, "${body_statement}", false),
+					true, CodeTemplateContextType.METHODSTUB_ID));
+			store.add(new TemplatePersistenceData(
+					new Template(CodeTemplateContextType.CONSTRUCTORSTUB_ID, "", CodeTemplateContextType.CONSTRUCTORBODY_CONTEXTTYPE, "${body_statement}", false),
+					true, CodeTemplateContextType.CONSTRUCTORSTUB_ID));
+			JavaManipulation.setCodeTemplateStore(store);
 		}
 	}
 }

@@ -131,7 +131,7 @@ public abstract class EquoBasedStepBuilder {
 			if (lockfileDependencies != null) {
 				return JarState.withoutTransitives(lockfileDependencies,
 						(transitives, coordinates) -> new LinkedHashSet<>(NestedJarClasspath.complete(
-								mavenProvisioner.provisionWithTransitives(transitives, coordinates))));
+								mavenProvisioner.provisionWithTransitives(transitives, coordinates), cacheDirectory)));
 			}
 			P2Model model = createModelWithMirrors();
 			P2ModelWrapper modelWrapper = P2ModelWrapper.wrap(model);
@@ -140,7 +140,7 @@ public abstract class EquoBasedStepBuilder {
 					.filter(f -> !f.getName().contains("groovy-test"))
 					.toList();
 			// Also repair classpaths returned by older/custom provider caches before opening a loader.
-			return JarState.preserveOrder(NestedJarClasspath.complete(classpath));
+			return JarState.preserveOrder(NestedJarClasspath.complete(classpath, cacheDirectory));
 		}), stepProperties());
 		return FormatterStep.create(formatterName, roundtrippableState, EquoStep::state, stateToFormatter);
 	}

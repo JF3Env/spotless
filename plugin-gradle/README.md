@@ -483,8 +483,10 @@ spotless {
     cleanup.make_local_variable_final=true
     cleanup.format_source_code=false
     """)
-    // P2 mirrors are configurable when downloads.eclipse.org is unreachable
-    eclipseCleanUp().withP2Mirrors(['https://download.eclipse.org/eclipse/updates/4.40/':'https://some.internal.mirror/4-40/'])
+    // P2 mirrors and cache directory are configurable when downloads.eclipse.org is unreachable
+    eclipseCleanUp()
+      .withP2Mirrors(['https://download.eclipse.org/eclipse/updates/4.40/':'https://some.internal.mirror/4-40/'])
+      .cacheDirectory('build/p2-cache')
   }
 }
 ```
@@ -496,14 +498,14 @@ spotless {
   java {
     eclipseCleanUp('4.40')
       .javaVersion('21')
-      .strict(true)
+      .strict()
       .configFile('cleanup.xml')
   }
 }
 ```
 
 `javaVersion` controls the source language level; it defaults to `'17'` and is independent of the
-Eclipse JDT version and the JVM running Gradle. Use a major version such as `'8'`, `'17'` or `'21'`
+Eclipse JDT version and the JVM running Gradle. Use a major version such as `'8'`, `'17'`, `'21'` or `'25'`
 (`'1.8'` is accepted as an alias for `'8'`). The selected JDT must support that language version.
 The setting applies to both the parser and its in-memory Java project; it does not change the
 Java compiler configuration or the runtime JRE used for type resolution.
@@ -511,51 +513,51 @@ Java compiler configuration or the runtime JRE used for type resolution.
 `strict(false)` is the default. Unsupported enabled profile options and known language-level
 incompatibilities produce a warning once per step instance. Exceptions and failed pre/postconditions
 produce a warning naming the action, source file and reason; that action's input is retained and other
-actions continue. `strict(true)` reports these problems as build-failing Spotless lints instead.
-An action that simply finds nothing to change is successful. Disabled unsupported options are ignored,
-and `cleanup.format_source_code` remains intentionally disabled in both modes. Invalid Java versions
-always fail. Additional exception details are available through JUL `FINE` logging.
+actions continue. `strict()` / `strict(true)` reports these problems as build-failing Spotless lints instead.
+An action that simply finds nothing to change is successful. Disabled options, inactive subordinate options
+whose master toggle is `false`, and formatting/UI metadata keys (such as `cleanup.format_source_code`) are
+ignored in both modes. Invalid Java versions always fail. Additional exception details are available through
+JUL `FINE` logging.
 
-#### Verified working cleanups
+#### Supported cleanups
 
-- `cleanup.make_variable_declarations_final` (master + variants `make_local_variable_final`, `make_parameters_final`, `make_private_fields_final`)
-- `cleanup.convert_functional_interfaces` + `cleanup.use_lambda` (anonymous-class to lambda)
-- `cleanup.remove_unused_imports`
-- `cleanup.remove_unnecessary_casts`
-- `cleanup.valueof_rather_than_instantiation` (e.g. `new Integer(v)` → `Integer.valueOf(v)`)
-- `cleanup.boolean_value_rather_than_comparison` (e.g. `flag == true` → `flag`)
-- `cleanup.instanceof` (pattern matching for instanceof)
-- `cleanup.convert_to_switch_expressions`
-- `cleanup.convert_to_enhanced_for_loop`
-- `cleanup.use_var` (Java 10+; lambda parameters are converted only on Java 11+)
-- `cleanup.stringconcat_to_textblock` (Java 15+)
-  - Also enable `cleanup.stringconcat_stringbuffer_stringbuilder` to include eligible `StringBuilder`/`StringBuffer` sequences.
-- `cleanup.multi_catch` (merges compatible catches with equivalent bodies)
-- `cleanup.remove_redundant_type_arguments` (uses `<>` where type arguments are redundant)
-- `cleanup.insert_inferred_type_arguments` (makes inferred constructor type arguments explicit)
-- `cleanup.primitive_rather_than_wrapper` (uses primitives for eligible wrapper variables)
-- `cleanup.stringbuffer_to_stringbuilder`
-  - Enable `cleanup.stringbuilder_for_local_vars` to restrict conversion to eligible local variables. Without this option, Eclipse also converts other declarations, potentially changing method signatures and synchronization behavior.
-- `cleanup.remove_redundant_modifiers`
-- `cleanup.remove_redundant_semicolons`
-- `cleanup.no_super` (removes redundant no-argument `super()` constructor calls)
-- `cleanup.add_all` (replaces eligible element-copy loops with bulk additions)
-- `cleanup.collection_cloning` (uses collection copy constructors)
-- `cleanup.remove_unnecessary_array_creation` (removes eligible explicit arrays in varargs calls)
+With Eclipse JDT 4.40 (the default), every `cleanup.*` setting exported by Eclipse IDE is accounted for
+(145 active action keys + 13 formatting/wizard keys intentionally ignored because Spotless's
+[eclipse jdt](#eclipse-jdt) step owns formatting):
 
-These actions delegate directly to Eclipse's native cleanup implementations, including their binding
-analysis and applicability checks. Multi-catch and diamond are available at all supported source
-levels (Java 8+). Choose one type-argument policy; if both are enabled, Eclipse gives insertion priority.
-The primitive, buffer, redundancy, collection and array actions also work at Java 8+. Bulk additions
-run before collection cloning so the two native cleanups can compose.
-Local type inference (`var`) runs last, after other actions have updated declarations and initializers.
+- **Code style & declarations (native JDT):** `final` modifiers (`make_variable_declarations_final` + variants),
+  control-statement blocks (`use_blocks`), `this` / static member qualification, `@Override` / `@Deprecated` /
+  raw-type arguments (Eclipse 4.40+), unimplemented method stubs (`add_missing_methods`, `make_type_abstract_if_missing_method`),
+  `@SuppressWarnings` add/remove, `static` inner classes, `serialVersionUID`, NLS `$NON-NLS$` tags,
+  single-used field to local variable (`single_used_field`), and `var` inference (`use_var`, Java 10+; lambda parameters Java 11+).
+- **Unused code & imports:** unused imports, local variables, method parameters, private members, and
+  headless `cleanup.organize_imports` (removes unused explicit imports while preserving wildcards, static,
+  Javadoc, external, and Java 25 `import module` declarations) plus `cleanup.use_module_imports` (Java 25+)
+  and `cleanup.sort_members` / `cleanup.sort_members_all`.
+- **Lambdas, pattern matching, switch & control flow:** functional-interface lambdas & simplification,
+  `Comparator.comparing`, `instanceof` keyword & pattern matching (Java 16+), `switch` / switch expressions (Java 14+) /
+  pattern switches (Java 21+), enhanced `for` loops (including `Iterator` loops), `try-with-resources`, `multi_catch`,
+  break-loop, unlooped `while`, unreachable blocks, useless `return`/`continue`, reduce indentation, merge conditional
+  blocks, pull-up assignment, control-flow merge, `do-while`, `else-if`, embedded `if`, redundant fall-through/`if`
+  conditions, boolean `if/else`, return expression, overridden assignment, and extract increment.
+- **Primitives, booleans, expressions & strings:** `L` number suffix, autoboxing, unboxing, primitive parsing/serialization/comparison,
+  primitive-rather-than-wrapper, `valueOf`, boolean literal/comparison, double negation, push-down negation (NaN-safe),
+  lazy logical operators, boolean `==`/`^`, ternary operator, operand factorization, expression parentheses (`always`/`never`),
+  bitwise sign check, nullable evaluation, standard comparison, invert `equals`, `Objects.equals`, `Objects.hash`,
+  redundant comparators/comparisons, `NoStringCreation`, plain replacement, `substring`, `String.isBlank` (Java 11+),
+  `String.join`, precompiled regex, system-property constants, `StringBuffer`→`StringBuilder`, `StringBuilder` concatenation,
+  and text blocks (`stringconcat_to_textblock`, Java 15+, with optional `stringconcat_stringbuffer_stringbuilder`).
+- **Collections, arrays & redundancies:** `Arrays.fill`, array curly initializers, bulk `addAll`, collection & map
+  copy constructors, direct `Map` methods (`keySet`/`values`/`entrySet`), inferred/diamond type arguments,
+  unnecessary casts, unnecessary varargs array creation, redundant modifiers/semicolons/`super()`, and
+  deprecated call/field replacement hooks.
 
-For example, enable the native modernization actions together:
+For example, enable modernization actions inline or export your full profile XML from Eclipse IDE:
 
 ```gradle
 spotless {
   java {
-    eclipseCleanUp().javaVersion('17').strict(true).configProperties('''
+    eclipseCleanUp().javaVersion('17').strict().configProperties('''
       cleanup.use_var=true
       cleanup.stringconcat_to_textblock=true
       cleanup.multi_catch=true
@@ -567,16 +569,15 @@ spotless {
 
 #### Known limitations
 
-The parser uses the configured Java source level and resolves types against the runtime JRE, without
-the project's dependency classpath. Only the cleanup implementations registered in `CleanUpRegistry`
-are run; an exported Eclipse profile may contain additional actions.
-
-The current source is represented by an in-memory project, source root, package and compilation unit.
-Import rewriting supports named and unnamed packages without importing the project into an Eclipse
-workspace. Cross-file project resolution and workspace indexes are not provided.
-
-`cleanup.format_source_code` is intentionally forced to `false` because Spotless's [eclipse jdt](#eclipse-jdt)
-formatter step owns formatting.
+- **Single-file JRE-only resolution:** the parser uses the configured Java source level and resolves types against
+  the runtime JRE without the project's dependency classpath or cross-file workspace index. Cleanups that depend
+  on external library types or binary source attachments (such as `cleanup.replace_deprecated_calls` and
+  `cleanup.replace_deprecated_fields`) act conservatively as no-ops when bindings cannot be resolved.
+- **Eclipse 4.39 compatibility:** `Java50CleanUpCore` (`@Override`, `@Deprecated`, raw type arguments) moved to
+  `org.eclipse.jdt.core.manipulation` in Eclipse 4.40; when pinning `eclipseCleanUp('4.39')`, those 5 keys are
+  reported as unsupported rather than crashing.
+- **Formatting and wizard keys:** `cleanup.format_source_code` and Eclipse formatting/save-wizard options are
+  intentionally ignored because Spotless's [eclipse jdt](#eclipse-jdt) formatter step owns formatting.
 
 ### formatAnnotations
 

@@ -25,6 +25,7 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.jdt.core.ICompilationUnit;
+import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.CompilationUnit;
@@ -47,8 +48,6 @@ import org.eclipse.text.edits.TextEdit;
  * needs to be poked next.
  */
 public final class CleanUpApplier {
-
-	private static final IProgressMonitor MONITOR = new NullProgressMonitor();
 
 	/**
 	 * Cached reflective handle to {@code CompilationUnit.typeRoot}. Looked up once and reused per
@@ -90,15 +89,27 @@ public final class CleanUpApplier {
 			CleanUpDiagnostics diagnostics, File file) {
 		Objects.requireNonNull(cleanUp, "cleanUp");
 		Objects.requireNonNull(source, "source");
-		String unitName = UnitNameInferrer.infer(source);
+		String unitName = UnitNameInferrer.resolve(source, file);
+		IProgressMonitor monitor = new NullProgressMonitor();
 		String phase = "parsing";
+		boolean preConditionsChecked = false;
+		boolean postConditionsChecked = false;
 		try {
-			CompilationUnit ast = parse(source, mergeCompilerOptions(cleanUp, compilerOptions), unitName);
+			CompilationUnit ast = parse(source, mergeCompilerOptions(cleanUp, compilerOptions), unitName, monitor);
+			IProblem syntaxError = firstSyntaxError(ast);
+			if (syntaxError != null) {
+				diagnostics.skipped(cleanUp.getClass().getSimpleName(), file,
+						"syntax error at line " + syntaxError.getSourceLineNumber() + ": " + syntaxError.getMessage()
+								+ " (verify javaVersion matches the source level)",
+						null);
+				return source;
+			}
 			ICompilationUnit stubUnit = (ICompilationUnit) ast.getTypeRoot();
 
 			CleanUpContext context = new CleanUpContext(stubUnit, ast);
 			phase = "precondition check";
-			checkStatus(cleanUp.checkPreConditions(stubUnit.getJavaProject(), new ICompilationUnit[]{stubUnit}, MONITOR));
+			checkStatus(cleanUp.checkPreConditions(stubUnit.getJavaProject(), new ICompilationUnit[]{stubUnit}, monitor));
+			preConditionsChecked = true;
 
 			phase = "creating fix";
 			ICleanUpFix fix = cleanUp.createFix(context);
@@ -109,23 +120,46 @@ public final class CleanUpApplier {
 			// ICleanUpFix.createChange is contractually a CompilationUnitChange (which extends
 			// TextChange), so we can read the TextEdit directly without an instanceof guard.
 			phase = "creating change";
-			CompilationUnitChange change = fix.createChange(MONITOR);
-			TextEdit edit = change.getEdit();
+			CompilationUnitChange change = fix.createChange(monitor);
+			TextEdit edit = change == null ? null : change.getEdit();
 			if (edit == null) {
 				return source;
 			}
 			phase = "postcondition check";
-			checkStatus(cleanUp.checkPostConditions(MONITOR));
+			postConditionsChecked = true;
+			checkStatus(cleanUp.checkPostConditions(monitor));
 
 			phase = "applying edit";
 			IDocument doc = new Document(source);
 			edit.apply(doc);
-			return doc.get();
+			return doc.get().replace("\r\n", "\n").replace('\r', '\n');
 		} catch (CoreException | BadLocationException | RuntimeException e) {
 			diagnostics.skipped(cleanUp.getClass().getSimpleName(), file,
 					phase + " failed: " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
 			return source;
+		} finally {
+			releaseCleanUpState(cleanUp, preConditionsChecked, postConditionsChecked, monitor);
 		}
+	}
+
+	private static void releaseCleanUpState(ICleanUp cleanUp, boolean preConditionsChecked,
+			boolean postConditionsChecked, IProgressMonitor monitor) {
+		if (preConditionsChecked && !postConditionsChecked) {
+			try {
+				cleanUp.checkPostConditions(monitor);
+			} catch (CoreException | RuntimeException ignored) {
+				// Best-effort cleanup of per-file ICleanUp state on early return or error unwind.
+			}
+		}
+	}
+
+	private static IProblem firstSyntaxError(CompilationUnit ast) {
+		for (IProblem problem : ast.getProblems()) {
+			if ((problem.getID() & IProblem.Syntax) != 0) {
+				return problem;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -137,6 +171,11 @@ public final class CleanUpApplier {
 	 * would otherwise survive by stripping the {@code parser.setX} calls.
 	 */
 	static CompilationUnit parse(String source, Map<String, String> compilerOptions, String unitName) {
+		return parse(source, compilerOptions, unitName, new NullProgressMonitor());
+	}
+
+	private static CompilationUnit parse(String source, Map<String, String> compilerOptions, String unitName,
+			IProgressMonitor monitor) {
 		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
 		parser.setSource(source.toCharArray());
 		parser.setCompilerOptions(compilerOptions);
@@ -149,7 +188,7 @@ public final class CleanUpApplier {
 		parser.setUnitName(unitName);
 		parser.setEnvironment(new String[0], new String[0], new String[0], true);
 
-		CompilationUnit ast = (CompilationUnit) parser.createAST(MONITOR);
+		CompilationUnit ast = (CompilationUnit) parser.createAST(monitor);
 		String packageName = ast.getPackage() == null ? "" : ast.getPackage().getName().getFullyQualifiedName();
 		StubCompilationUnit stubUnit = new StubCompilationUnit(source, unitName, packageName, compilerOptions);
 		linkStubAsTypeRoot(ast, stubUnit);
@@ -192,7 +231,7 @@ public final class CleanUpApplier {
 	}
 
 	private static void checkStatus(RefactoringStatus status) {
-		if (status.hasError()) {
+		if (status != null && status.hasError()) {
 			throw new IllegalStateException(status.getEntryWithHighestSeverity().getMessage());
 		}
 	}

@@ -57,7 +57,11 @@ val jacocoCleanUpVerification =
 tasks.check { dependsOn(jacocoCleanUpVerification) }
 
 // The PIT Gradle plugin uses APIs removed in Gradle 9; invoke the CLI directly.
-val pitestRuntime = configurations.create("pitestRuntime")
+val pitestRuntime =
+    configurations.create("pitestRuntime") {
+      isCanBeConsumed = false
+      isCanBeResolved = true
+    }
 
 dependencies {
   add(pitestRuntime.name, "org.pitest:pitest-command-line:1.20.5")
@@ -73,38 +77,51 @@ tasks.register<JavaExec>("pitestCleanUp") {
   classpath = pitestRuntime + sourceSets.test.get().runtimeClasspath + files(tasks.jar)
   mainClass = "org.pitest.mutationtest.commandline.MutationCoverageReport"
   val reportDirectory = layout.buildDirectory.dir("reports/pitest")
+  outputs.dir(reportDirectory)
   // None of these tests use snapshots. Selfie's listener assumes one test plan per JVM,
   // whereas PIT creates a plan for each mutation.
-  val cleanupJvmArgs =
-      listOf(
-          "-Djunit.platform.execution.listeners.deactivate=com.diffplug.selfie.junit5.SelfieTestExecutionListener"
-      ) + cleanUpCoverage.jvmArgs.get()
-  jvmArgs(cleanupJvmArgs)
-  args(
-      "--reportDir",
-      reportDirectory.get().asFile.absolutePath,
-      "--targetClasses",
-      cleanUpCoverage.classes.get().joinToString(","),
-      "--excludedClasses",
-      (cleanUpCoverage.excludedClasses.get() + listOf("*Test", "*Test\$*")).joinToString(","),
-      "--targetTests",
-      cleanUpCoverage.tests.get().joinToString(","),
-      "--sourceDirs",
-      cleanUpCoverage.sourceDirectories.asPath.replace(File.pathSeparator, ","),
-      "--testPlugin",
-      "junit5",
-      "--mutators",
-      "STRONGER",
-      "--mutationThreshold",
-      cleanUpCoverage.mutationThreshold.get().toString(),
-      "--coverageThreshold",
-      cleanUpCoverage.mutationThreshold.get().toString(),
-      "--timeoutConst",
-      "300000",
-      "--threads",
-      "1",
-      "--outputFormats",
-      "HTML,XML",
+  val selfieDisableArg =
+      "-Djunit.platform.execution.listeners.deactivate=com.diffplug.selfie.junit5.SelfieTestExecutionListener"
+  val extraJvmArgs = cleanUpCoverage.jvmArgs
+  jvmArgumentProviders.add(
+      CommandLineArgumentProvider { listOf(selfieDisableArg) + extraJvmArgs.get() }
   )
-  args("--argLine", cleanupJvmArgs.joinToString(" "))
+  val targetClasses = cleanUpCoverage.classes
+  val excludedClasses = cleanUpCoverage.excludedClasses
+  val targetTests = cleanUpCoverage.tests
+  val sourceDirs = cleanUpCoverage.sourceDirectories
+  val threshold = cleanUpCoverage.mutationThreshold
+  argumentProviders.add(
+      CommandLineArgumentProvider {
+        val cleanupJvmArgs = listOf(selfieDisableArg) + extraJvmArgs.get()
+        listOf(
+            "--reportDir",
+            reportDirectory.get().asFile.absolutePath,
+            "--targetClasses",
+            targetClasses.get().joinToString(","),
+            "--excludedClasses",
+            (excludedClasses.get() + listOf("*Test", "*Test\$*")).joinToString(","),
+            "--targetTests",
+            targetTests.get().joinToString(","),
+            "--sourceDirs",
+            sourceDirs.asPath.replace(File.pathSeparator, ","),
+            "--testPlugin",
+            "junit5",
+            "--mutators",
+            "STRONGER",
+            "--mutationThreshold",
+            threshold.get().toString(),
+            "--coverageThreshold",
+            threshold.get().toString(),
+            "--timeoutConst",
+            "300000",
+            "--threads",
+            Runtime.getRuntime().availableProcessors().coerceIn(1, 4).toString(),
+            "--outputFormats",
+            "HTML,XML",
+            "--argLine",
+            cleanupJvmArgs.joinToString(" "),
+        )
+      }
+  )
 }

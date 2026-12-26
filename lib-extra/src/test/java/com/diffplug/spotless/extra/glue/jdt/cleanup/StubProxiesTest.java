@@ -83,10 +83,20 @@ class StubProxiesTest {
 	void stubProjectOverrides() throws Exception {
 		IProject p = stubProject();
 		assertThat(p.getName()).isEqualTo(CleanUpConstants.STUB_PROJECT_NAME);
+		assertThat(p.getProject()).isSameAs(p);
 		assertThat(p.exists()).isTrue();
 		assertThat(p.isAccessible()).isTrue();
 		assertThat(p.isOpen()).isTrue();
 		assertThat(p.toString()).contains("StubIProject");
+	}
+
+	@Test
+	void fakeFileWithUnitNameAndProjectExposesIdentity() throws Exception {
+		IProject project = stubProject();
+		IFile file = StubProxies.createFakeFile("Custom.java", project);
+		assertThat(file.getName()).isEqualTo("Custom.java");
+		assertThat(file.getProject()).isSameAs(project);
+		assertThat(file.getFullPath().toString()).endsWith("/Custom.java");
 	}
 
 	@Test

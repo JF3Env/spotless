@@ -91,4 +91,21 @@ class StubBufferTest {
 		b.close();
 		b.save(null, false);
 	}
+
+	@Test
+	void nullInputsAreHandledSafelyPerIBufferContract() throws Exception {
+		IBuffer b = newBuffer("abcdef");
+		b.append((String) null);
+		b.append((char[]) null);
+		assertThat(b.getContents()).isEqualTo("abcdef");
+		b.replace(1, 2, (String) null);
+		assertThat(b.getContents()).isEqualTo("adef");
+		b.replace(1, 2, (char[]) null);
+		assertThat(b.getContents()).isEqualTo("af");
+		b.setContents((String) null);
+		assertThat(b.getContents()).isEmpty();
+		b.setContents("x");
+		b.setContents((char[]) null);
+		assertThat(b.getContents()).isEmpty();
+	}
 }

@@ -81,6 +81,8 @@ public class EclipseCleanUp implements FormatterStepFactory {
 	@Parameter
 	private List<P2Mirror> p2Mirrors = new ArrayList<>();
 
+	/** Overrides the P2 cache directory. Defaults to {@code <localRepo>/dev/equo/p2-data}. */
+	@Parameter
 	private File cacheDirectory;
 
 	@Override
@@ -109,20 +111,47 @@ public class EclipseCleanUp implements FormatterStepFactory {
 
 	@Override
 	public void init(RepositorySystemSession repositorySystemSession) {
-		this.cacheDirectory = repositorySystemSession.getLocalRepository().getBasedir();
+		if (cacheDirectory == null) {
+			cacheDirectory = FormatterStepFactory.defaultP2CacheDirectory(repositorySystemSession);
+		}
 	}
 
 	/**
-	 * Renders the inline {@code <settings>} map as a single {@code .properties}-style string that
-	 * {@link EclipseJdtCleanUpStep.Builder#setPropertyPreferences(List)} can ingest.
+	 * Renders the inline {@code <settings>} map as deterministic, escaped {@code .properties}
+	 * lines that {@link EclipseJdtCleanUpStep.Builder#setPropertyPreferences(List)} can ingest.
 	 *
 	 * <p>Package-private for direct unit tests.
 	 */
 	static List<String> toPropertyLines(Map<String, String> settings) {
 		StringBuilder sb = new StringBuilder();
 		for (Map.Entry<String, String> entry : settings.entrySet()) {
-			sb.append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
+			appendEscaped(sb, entry.getKey(), true);
+			sb.append('=');
+			String value = entry.getValue();
+			if (value != null) {
+				appendEscaped(sb, value, false);
+			}
+			sb.append('\n');
 		}
 		return Collections.singletonList(sb.toString());
+	}
+
+	private static void appendEscaped(StringBuilder sb, String text, boolean isKey) {
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (c == '\\') {
+				sb.append("\\\\");
+			} else if (c == '\n') {
+				sb.append("\\n");
+			} else if (c == '\r') {
+				sb.append("\\r");
+			} else if (c == '\t') {
+				sb.append("\\t");
+			} else if (isKey && (c == '=' || c == ':' || c == ' ')) {
+				sb.append('\\').append(c);
+			} else {
+				sb.append(c);
+			}
+		}
 	}
 }

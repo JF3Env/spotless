@@ -15,42 +15,56 @@
  */
 package com.diffplug.spotless.extra.glue.jdt.cleanup;
 
+import java.io.File;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Picks a unit name (e.g. {@code "Foo.java"}) for the AST parser to use, derived from the first
- * public type declaration in the source.
+ * Picks a unit name (e.g. {@code "Foo.java"}) for the AST parser to use.
  *
- * <p>If the unit name does not match the file's public type, the compiler emits
- * {@code "The public type X must be defined in its own file"} and that single error suppresses
- * every other problem (including {@code IProblem.UnusedImport}). Picking the right name is
- * therefore essential for cleanups like {@code remove_unused_imports} to fire.
+ * <p>Prefers the real {@code .java} filename when supplied (handling {@code package-info.java},
+ * {@code module-info.java}, annotations, and multiple top-level declarations accurately). When
+ * no filename is available, infers the name from the first top-level {@code public} type
+ * declaration so the compiler does not emit
+ * {@code "The public type X must be defined in its own file"}, which would otherwise suppress
+ * problem-based cleanups such as {@code remove_unused_imports}.
  */
 final class UnitNameInferrer {
 
+	private static final Pattern COMMENTS = Pattern.compile("//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/");
+
+	private static final String MODIFIER = "(?:abstract|final|sealed|non-sealed|strictfp)";
+
 	/**
-	 * Matches the first {@code public class|interface|record|enum Foo} declaration. Tolerates
-	 * intervening modifier keywords ({@code abstract}, {@code final}, {@code sealed},
-	 * {@code non-sealed}, {@code static}).
+	 * Matches the first {@code public class|interface|@interface|record|enum Name} declaration,
+	 * allowing valid modifiers before or after {@code public} and Unicode/{@code $} identifiers.
 	 */
 	private static final Pattern PUBLIC_TYPE_PATTERN = Pattern.compile(
-			"public\\s+(?:abstract\\s+|final\\s+|sealed\\s+|non-sealed\\s+|static\\s+)*"
-					+ "(?:class|interface|enum|record)\\s+(\\w+)");
+			"(?m)^[ \\t]*(?:" + MODIFIER + "\\s+)*public\\s+(?:" + MODIFIER + "\\s+)*"
+					+ "(?:@interface|class|interface|enum|record)\\s+"
+					+ "([\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}]*)");
 
 	private UnitNameInferrer() {}
+
+	/** Uses the actual {@code .java} filename when present; otherwise infers from {@code source}. */
+	static String resolve(String source, File file) {
+		if (file != null && file.getName().endsWith(".java")) {
+			return file.getName();
+		}
+		return infer(source);
+	}
 
 	/**
 	 * @param source non-null source code; pass an empty string for "no source available"
 	 * @return the inferred unit name (e.g. {@code "Foo.java"}) or
 	 *         {@link CleanUpConstants#DEFAULT_UNIT_NAME} when no public type declaration is found
-	 *         (which includes blank input — the regex never matches a blank string).
-	 * @throws NullPointerException if {@code source} is null — callers must validate the input
+	 * @throws NullPointerException if {@code source} is null
 	 */
 	static String infer(String source) {
 		Objects.requireNonNull(source, "source");
-		Matcher m = PUBLIC_TYPE_PATTERN.matcher(source);
+		String withoutComments = COMMENTS.matcher(source).replaceAll("");
+		Matcher m = PUBLIC_TYPE_PATTERN.matcher(withoutComments);
 		if (m.find()) {
 			return m.group(1) + ".java";
 		}

@@ -16,14 +16,17 @@
 package com.diffplug.spotless.extra.glue.jdt;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.function.Consumer;
 
 import org.eclipse.jdt.internal.ui.fix.MapCleanUpOptions;
 import org.eclipse.jdt.ui.cleanup.CleanUpOptions;
+import org.eclipse.jdt.ui.cleanup.CleanUpRequirements;
 import org.eclipse.jdt.ui.cleanup.ICleanUp;
 
 import com.diffplug.spotless.extra.glue.jdt.cleanup.CleanUpApplier;
@@ -48,6 +51,10 @@ import com.diffplug.spotless.extra.glue.jdt.cleanup.SolsticeBootstrap;
  */
 public class EclipseJdtCleanUpImpl {
 
+	// Eclipse's OSGi Platform, InstanceScope, and JavaModelManager are classloader-wide singletons;
+	// serialize executions across all step instances sharing this isolated P2 classloader.
+	private static final Object EXECUTION_LOCK = new Object();
+
 	private final CleanUpOptions cleanUpOptions;
 	private final List<ICleanUp> cleanUps;
 	private final Runnable bootstrap;
@@ -62,7 +69,14 @@ public class EclipseJdtCleanUpImpl {
 	}
 
 	public EclipseJdtCleanUpImpl(Properties settings, Map<String, String> stepProperties) {
-		this(settings, stepProperties, CleanUpRegistry.buildAll(), SolsticeBootstrap::ensureBootstrapped);
+		this(settings, stepProperties, CleanUpRegistry.buildFor(Objects.requireNonNull(settings, "settings")),
+				SolsticeBootstrap::ensureBootstrapped);
+	}
+
+	public EclipseJdtCleanUpImpl(Properties settings, Map<String, String> stepProperties,
+			Consumer<Path> instanceAreaRegistrar) {
+		this(settings, stepProperties, CleanUpRegistry.buildFor(Objects.requireNonNull(settings, "settings")),
+				SolsticeBootstrap.bootstrapper(instanceAreaRegistrar));
 	}
 
 	EclipseJdtCleanUpImpl(Properties settings, List<ICleanUp> cleanUps, Runnable bootstrap) {
@@ -82,19 +96,13 @@ public class EclipseJdtCleanUpImpl {
 	}
 
 	/**
-	 * Returns {@code true} if at least one {@code cleanup.* = true} entry exists in the profile
-	 * (other than the always-disabled {@code cleanup.format_source_code}). Used to short-circuit
-	 * the AST parsing pipeline when the profile is empty/disabled.
-	 *
-	 * <p>Package-private so unit tests can drive every branch directly with assert-on-result
-	 * semantics rather than relying on downstream side effects.
+	 * Returns {@code true} if at least one active {@code cleanup.* = true} entry exists in the
+	 * profile (excluding ignored formatting/UI keys and subordinates whose master toggle is off).
+	 * Used to short-circuit OSGi bootstrap and AST parsing when the profile is effectively empty.
 	 */
 	static boolean anyCleanUpEnabled(Properties settings) {
 		for (String key : settings.stringPropertyNames()) {
-			if (CleanUpConstants.FORMAT_SOURCE_CODE_KEY.equals(key)) {
-				continue;
-			}
-			if (key.startsWith("cleanup.") && CleanUpOptions.TRUE.equals(settings.getProperty(key))) {
+			if (CleanUpRegistry.isEffectivelyEnabled(settings, key)) {
 				return true;
 			}
 		}
@@ -117,34 +125,37 @@ public class EclipseJdtCleanUpImpl {
 	/**
 	 * Applies every enabled clean up action to the given Java source string.
 	 *
-	 * <p>Calls are serialized because Eclipse cleanup instances hold mutable per-file state.
+	 * <p>Calls are serialized per isolated P2 classloader because Eclipse cleanup instances and
+	 * OSGi services hold shared mutable state.
 	 *
 	 * @param raw  the raw Java source; line endings are normalised to LF before parsing
-	 * @param file used only to identify the source in diagnostics; its contents are never read
+	 * @param file used to resolve the compilation unit name and identify the source in diagnostics
 	 * @return the cleaned-up source, or the original if no clean up produced changes
 	 */
 	@SuppressWarnings("unused")
-	public synchronized String cleanUp(String raw, File file) {
+	public String cleanUp(String raw, File file) {
 		Objects.requireNonNull(raw, "raw");
-		if (!profileReported) {
-			if (!profileProblems.isEmpty()) {
-				diagnostics.skipped("profile options", file, String.join("; ", profileProblems), null);
+		synchronized (EXECUTION_LOCK) {
+			if (!profileReported) {
+				if (!profileProblems.isEmpty()) {
+					diagnostics.skipped("profile options", file, String.join("; ", profileProblems), null);
+				}
+				profileReported = true;
 			}
-			profileReported = true;
-		}
-		if (!hasAnyCleanUpEnabled || cleanUps.isEmpty()) {
-			return raw;
-		}
-		bootstrap.run();
-		// Keep JDT edit offsets aligned with the in-memory document.
-		String current = raw.replace("\r\n", "\n").replace("\r", "\n");
-		for (ICleanUp cleanUp : cleanUps) {
-			if (!configure(cleanUp, file)) {
-				continue;
+			if (!hasAnyCleanUpEnabled || cleanUps.isEmpty()) {
+				return raw;
 			}
-			current = CleanUpApplier.apply(cleanUp, current, compilerOptions, diagnostics, file);
+			bootstrap.run();
+			// Keep JDT edit offsets aligned with the in-memory document.
+			String current = raw.replace("\r\n", "\n").replace("\r", "\n");
+			for (ICleanUp cleanUp : cleanUps) {
+				if (!configure(cleanUp, file) || !isActive(cleanUp)) {
+					continue;
+				}
+				current = CleanUpApplier.apply(cleanUp, current, compilerOptions, diagnostics, file);
+			}
+			return current;
 		}
-		return current;
 	}
 
 	private boolean configure(ICleanUp cleanUp, File file) {
@@ -155,5 +166,10 @@ public class EclipseJdtCleanUpImpl {
 			diagnostics.skipped(cleanUp.getClass().getSimpleName(), file, "setOptions failed: " + e.getMessage(), e);
 			return false;
 		}
+	}
+
+	private static boolean isActive(ICleanUp cleanUp) {
+		CleanUpRequirements requirements = cleanUp.getRequirements();
+		return requirements == null || requirements.requiresAST();
 	}
 }

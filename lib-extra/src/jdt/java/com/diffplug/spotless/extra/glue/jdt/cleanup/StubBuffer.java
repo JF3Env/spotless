@@ -33,9 +33,15 @@ import org.eclipse.jdt.core.JavaModelException;
 final class StubBuffer implements IBuffer {
 
 	private final StringBuilder contents;
+	private final IOpenable owner;
 
 	StubBuffer(String source) {
+		this(source, null);
+	}
+
+	StubBuffer(String source, IOpenable owner) {
 		this.contents = new StringBuilder(source);
+		this.owner = owner;
 	}
 
 	@Override
@@ -43,12 +49,16 @@ final class StubBuffer implements IBuffer {
 
 	@Override
 	public void append(char[] text) {
-		contents.append(text);
+		if (text != null) {
+			contents.append(text);
+		}
 	}
 
 	@Override
 	public void append(String text) {
-		contents.append(text);
+		if (text != null) {
+			contents.append(text);
+		}
 	}
 
 	@Override
@@ -78,7 +88,7 @@ final class StubBuffer implements IBuffer {
 
 	@Override
 	public IOpenable getOwner() {
-		return null;
+		return owner;
 	}
 
 	@Override
@@ -111,12 +121,12 @@ final class StubBuffer implements IBuffer {
 
 	@Override
 	public void replace(int position, int length, char[] text) {
-		contents.replace(position, position + length, new String(text));
+		contents.replace(position, position + length, text == null ? "" : new String(text));
 	}
 
 	@Override
 	public void replace(int position, int length, String text) {
-		contents.replace(position, position + length, text);
+		contents.replace(position, position + length, text == null ? "" : text);
 	}
 
 	@Override
@@ -125,12 +135,16 @@ final class StubBuffer implements IBuffer {
 	@Override
 	public void setContents(char[] newContents) {
 		contents.setLength(0);
-		contents.append(newContents);
+		if (newContents != null) {
+			contents.append(newContents);
+		}
 	}
 
 	@Override
 	public void setContents(String newContents) {
 		contents.setLength(0);
-		contents.append(newContents);
+		if (newContents != null) {
+			contents.append(newContents);
+		}
 	}
 }

@@ -16,9 +16,11 @@
 package com.diffplug.spotless.extra.glue.jdt.cleanup;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
@@ -63,14 +65,25 @@ class CleanUpRegistryTest {
 		Properties profile = new Properties();
 		for (String key : List.of("cleanup.use_var", "cleanup.stringconcat_to_textblock",
 				"cleanup.stringconcat_stringbuffer_stringbuilder", "cleanup.multi_catch",
-				"cleanup.insert_inferred_type_arguments", "cleanup.remove_redundant_type_arguments")) {
+				"cleanup.insert_inferred_type_arguments", "cleanup.remove_redundant_type_arguments",
+				"cleanup.try_with_resource", "cleanup.organize_imports", "cleanup.sort_members",
+				"cleanup.sort_members_all", "cleanup.use_blocks", "cleanup.always_use_blocks")) {
 			profile.setProperty(key, "true");
 		}
 		assertThat(CleanUpRegistry.profileProblems(profile, "15")).isEmpty();
 	}
 
 	@ParameterizedTest
-	@CsvSource({"cleanup.use_var,10", "cleanup.stringconcat_to_textblock,15", "cleanup.stringconcat_stringbuffer_stringbuilder,15"})
+	@CsvSource({
+			"cleanup.use_var,10",
+			"cleanup.use_string_is_blank,11",
+			"cleanup.convert_to_switch_expressions,14",
+			"cleanup.stringconcat_to_textblock,15",
+			"cleanup.stringconcat_stringbuffer_stringbuilder,15",
+			"cleanup.instanceof,16",
+			"cleanup.switch_for_instanceof_pattern,21",
+			"cleanup.module_imports,25"
+	})
 	void modernizationLanguageBoundaries(String key, int minimum) {
 		Properties profile = new Properties();
 		profile.setProperty(key, "true");
@@ -83,24 +96,55 @@ class CleanUpRegistryTest {
 	void recognizesNativeSimplificationsAtTheMinimumSupportedJavaLevel() {
 		Properties profile = new Properties();
 		for (String key : List.of("cleanup.primitive_rather_than_wrapper", "cleanup.stringbuffer_to_stringbuilder",
-				"cleanup.stringbuilder_for_local_vars", "cleanup.remove_redundant_modifiers", "cleanup.remove_redundant_semicolons",
-				"cleanup.no_super", "cleanup.add_all", "cleanup.collection_cloning", "cleanup.remove_unnecessary_array_creation")) {
+				"cleanup.stringbuilder_for_local_vars", "cleanup.stringbuilder", "cleanup.remove_redundant_modifiers",
+				"cleanup.remove_redundant_semicolons", "cleanup.no_super", "cleanup.add_all",
+				"cleanup.collection_cloning", "cleanup.remove_unnecessary_array_creation",
+				"cleanup.add_missing_annotations", "cleanup.add_missing_override_annotations",
+				"cleanup.add_missing_deprecated_annotations", "cleanup.static_inner_class",
+				"cleanup.objects_equals", "cleanup.hash", "cleanup.join", "cleanup.single_used_field")) {
 			profile.setProperty(key, "true");
 		}
 		assertThat(CleanUpRegistry.profileProblems(profile, "8")).isEmpty();
 	}
 
 	@Test
-	void buildAllReturnsAllRegisteredCleanups() {
+	void accountsForEveryEclipseCleanUpConstant() throws Exception {
+		Properties allEnabled = new Properties();
+		for (java.lang.reflect.Field field : org.eclipse.jdt.internal.corext.fix.CleanUpConstants.class.getFields()) {
+			if (Modifier.isStatic(field.getModifiers()) && field.getType() == String.class) {
+				String value = (String) field.get(null);
+				if (value != null && value.startsWith("cleanup.")) {
+					allEnabled.setProperty(value, "true");
+				}
+			}
+		}
+		allEnabled.setProperty(org.eclipse.jdt.internal.ui.fix.UnimplementedCodeCleanUpCore.MAKE_TYPE_ABSTRACT, "true");
+		assertThat(allEnabled.size()).isGreaterThanOrEqualTo(158);
+		assertThat(CleanUpRegistry.profileProblems(allEnabled, "25")).isEmpty();
+	}
+
+	@Test
+	void buildAllReturnsAllRegisteredCleanupsInOrder() {
 		List<ICleanUp> cleanUps = CleanUpRegistry.buildAll();
-		// Locks the registered count — adding/removing a cleanup is a deliberate behaviour change.
-		assertThat(cleanUps).hasSize(27);
+		assertThat(cleanUps).hasSize(98);
+		List<String> names = cleanUps.stream().map(c -> c.getClass().getSimpleName()).toList();
+		assertThat(names).containsSubsequence(
+				"UnusedCodeCleanUpCore",
+				"ControlStatementsCleanUp",
+				"Java50CleanUpCore",
+				"LambdaExpressionsCleanUpCore",
+				"TryWithResourceCleanUp",
+				"AddAllCleanUpCore",
+				"CollectionCloningCleanUpCore",
+				"StringConcatToTextBlockCleanUpCore",
+				"VarCleanUpCore",
+				"ModuleImportsCleanUpCore",
+				"OrganizeImportsCleanUp",
+				"SortMembersCleanUp");
 	}
 
 	@Test
 	void buildAllReturnsFreshInstancesEachCall() {
-		// Each cleanup is mutable (setOptions, fix cache); callers must get a fresh list per
-		// invocation so concurrent invocations do not share state.
 		List<ICleanUp> first = CleanUpRegistry.buildAll();
 		List<ICleanUp> second = CleanUpRegistry.buildAll();
 		assertThat(first).hasSameSizeAs(second);
@@ -111,40 +155,61 @@ class CleanUpRegistryTest {
 	}
 
 	@Test
-	void buildAllRegistersExpectedCleanUpClassesByName() {
-		// Verifies the full catalogue by simple class-name match. Ordering matters because some
-		// cleanups assume earlier ones have already run (e.g. unused-imports before lambda).
-		List<String> classNames = CleanUpRegistry.buildAll().stream()
-				.map(c -> c.getClass().getSimpleName())
-				.toList();
-		assertThat(classNames).containsExactly(
-				"UnusedCodeCleanUpCore",
-				"CodeStyleCleanUpCore",
-				"VariableDeclarationCleanUpCore",
-				"LambdaExpressionsCleanUpCore",
-				"PatternMatchingForInstanceofCleanUpCore",
-				"PotentialProgrammingProblemsCleanUpCore",
-				"SwitchExpressionsCleanUpCore",
-				"PrimitiveComparisonCleanUpCore",
-				"ValueOfRatherThanInstantiationCleanUpCore",
-				"UnnecessaryCodeCleanUpCore",
-				"ConvertLoopCleanUpCore",
-				"BooleanValueRatherThanComparisonCleanUpCore",
-				"OneIfRatherThanDuplicateBlocksThatFallThroughCleanUpCore",
-				"RedundantComparatorCleanUpCore",
-				"ReturnExpressionCleanUpCore",
-				"MultiCatchCleanUpCore",
-				"TypeParametersCleanUpCore",
-				"PrimitiveRatherThanWrapperCleanUpCore",
-				"StringBufferToStringBuilderCleanUpCore",
-				"RedundantModifiersCleanUp",
-				"RedundantSemicolonsCleanUpCore",
-				"RedundantSuperCallCleanUp",
-				"AddAllCleanUpCore",
-				"CollectionCloningCleanUpCore",
-				"UnnecessaryArrayCreationCleanUpCore",
-				"StringConcatToTextBlockCleanUpCore",
-				"VarCleanUpCore");
+	void buildForSelectsOnlyActiveCleanUpsInRegistrationOrder() {
+		Properties profile = new Properties();
+		profile.setProperty("cleanup.use_blocks", "false");
+		profile.setProperty("cleanup.always_use_blocks", "true");
+		profile.setProperty("cleanup.add_all", "true");
+		profile.setProperty("cleanup.collection_cloning", "true");
+		profile.setProperty("cleanup.sort_members", "true");
+		assertThat(CleanUpRegistry.buildFor(profile).stream().map(c -> c.getClass().getSimpleName()).toList())
+				.containsExactly("AddAllCleanUpCore", "CollectionCloningCleanUpCore", "SortMembersCleanUp");
+		assertThat(CleanUpRegistry.buildFor(new Properties())).isEmpty();
+	}
+
+	@Test
+	void supportedOptionsExposesRegisteredKeys() {
+		assertThat(CleanUpRegistry.supportedOptions())
+				.contains("cleanup.remove_unused_imports", "cleanup.use_blocks", "cleanup.try_with_resource",
+						"cleanup.organize_imports", "cleanup.sort_members", "cleanup.add_missing_override_annotations")
+				.doesNotContain("cleanup.format_source_code", "cleanup.showwizard");
+	}
+
+	@Test
+	void addOptionalSkipsMissingClassesAndWrapsInstantiationFailures() {
+		List<CleanUpRegistry.Entry> entries = new ArrayList<>();
+		CleanUpRegistry.addOptional(entries, "com.diffplug.spotless.NoSuchCleanUp", "cleanup.missing");
+		assertThat(entries).isEmpty();
+
+		CleanUpRegistry.addOptional(entries, AbstractBrokenCleanUp.class.getName(), "cleanup.broken");
+		assertThat(entries).hasSize(1);
+		assertThatThrownBy(() -> entries.get(0).factory().get())
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining(AbstractBrokenCleanUp.class.getName());
+	}
+
+	@Test
+	void ignoresDisabledMasterSubordinatesAndFormattingMetadataFromEclipseExports() {
+		Properties exported = new Properties();
+		// Real Eclipse exports leave radio-button subordinates "true" even when master is "false".
+		exported.setProperty("cleanup.format_source_code", "false");
+		exported.setProperty("cleanup.format_source_code_changes_only", "true");
+		exported.setProperty("cleanup.showwizard", "true");
+		exported.setProperty("cleanup.use_blocks", "false");
+		exported.setProperty("cleanup.always_use_blocks", "true");
+		exported.setProperty("cleanup.add_missing_annotations", "false");
+		exported.setProperty("cleanup.add_missing_override_annotations", "true");
+		exported.setProperty("cleanup.add_missing_override_annotations_interface_methods", "true");
+		exported.setProperty("cleanup.make_variable_declarations_final", "true");
+		exported.setProperty("cleanup.make_local_variable_final", "true");
+		assertThat(CleanUpRegistry.profileProblems(exported, "17")).isEmpty();
+		assertThat(CleanUpRegistry.isEffectivelyEnabled(exported, "cleanup.always_use_blocks")).isFalse();
+		assertThat(CleanUpRegistry.isEffectivelyEnabled(exported, "cleanup.add_missing_override_annotations_interface_methods")).isFalse();
+		assertThat(CleanUpRegistry.isEffectivelyEnabled(exported, "cleanup.format_source_code_changes_only")).isFalse();
+		assertThat(CleanUpRegistry.isEffectivelyEnabled(exported, "cleanup.make_local_variable_final")).isTrue();
+
+		exported.setProperty("cleanup.use_blocks", "true");
+		assertThat(CleanUpRegistry.isEffectivelyEnabled(exported, "cleanup.always_use_blocks")).isTrue();
 	}
 
 	@Test
@@ -153,5 +218,9 @@ class CleanUpRegistryTest {
 		assertThat(Modifier.isPrivate(ctor.getModifiers())).isTrue();
 		ctor.setAccessible(true);
 		assertThat(ctor.newInstance()).isNotNull();
+	}
+
+	abstract static class AbstractBrokenCleanUp implements ICleanUp {
+		AbstractBrokenCleanUp() {}
 	}
 }

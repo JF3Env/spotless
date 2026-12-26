@@ -201,6 +201,8 @@ class JavaEclipseCleanUpUnitTest {
 		File cacheDir = new File(projectDir, "p2-cache");
 		JavaExtension.EclipseCleanUpConfig config = javaExtension.eclipseCleanUp();
 		assertThat(config.withCacheDirectory(cacheDir)).isSameAs(config);
+		assertThat(config.cacheDirectory("relative-p2-cache")).isSameAs(config);
+		assertThat(config.strict()).isSameAs(config);
 	}
 
 	@Test

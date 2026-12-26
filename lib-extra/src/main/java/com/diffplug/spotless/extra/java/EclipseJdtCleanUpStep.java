@@ -18,9 +18,11 @@ package com.diffplug.spotless.extra.java;
 import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.function.Consumer;
 
 import com.diffplug.common.collect.ImmutableMap;
 import com.diffplug.spotless.FormatterFunc;
@@ -53,51 +55,33 @@ import dev.equo.solstice.p2.P2Model;
  * those that depend on the {@code ImportRewrite} pipeline (remove unused imports, lambda
  * conversion, ...) &mdash; can run outside Eclipse IDE.
  *
- * <h2>Verified working cleanups</h2>
- * <ul>
- *   <li>{@code cleanup.make_variable_declarations_final} (master + variants
- *       {@code make_local_variable_final}, {@code make_parameters_final},
- *       {@code make_private_fields_final})</li>
- *   <li>{@code cleanup.convert_functional_interfaces} + {@code cleanup.use_lambda}</li>
- *   <li>{@code cleanup.remove_unused_imports}</li>
- *   <li>{@code cleanup.remove_unnecessary_casts}</li>
- *   <li>{@code cleanup.valueof_rather_than_instantiation}</li>
- *   <li>{@code cleanup.boolean_value_rather_than_comparison}</li>
- *   <li>{@code cleanup.instanceof} (pattern matching for instanceof)</li>
- *   <li>{@code cleanup.convert_to_switch_expressions}</li>
- *   <li>{@code cleanup.convert_to_enhanced_for_loop}</li>
- *   <li>{@code cleanup.use_var} (Java 10+, including lambda parameters on Java 11+)</li>
- *   <li>{@code cleanup.stringconcat_to_textblock} (Java 15+), optionally with
- *       {@code cleanup.stringconcat_stringbuffer_stringbuilder}</li>
- *   <li>{@code cleanup.multi_catch}</li>
- *   <li>{@code cleanup.remove_redundant_type_arguments} or
- *       {@code cleanup.insert_inferred_type_arguments}</li>
- *   <li>{@code cleanup.primitive_rather_than_wrapper}</li>
- *   <li>{@code cleanup.stringbuffer_to_stringbuilder}, optionally limited to local variables
- *       with {@code cleanup.stringbuilder_for_local_vars}</li>
- *   <li>{@code cleanup.remove_redundant_modifiers}, {@code cleanup.remove_redundant_semicolons}
- *       and {@code cleanup.no_super}</li>
- *   <li>{@code cleanup.add_all} and {@code cleanup.collection_cloning}</li>
- *   <li>{@code cleanup.remove_unnecessary_array_creation} (eligible varargs calls)</li>
- * </ul>
+ * <h2>Supported cleanups</h2>
+ *
+ * <p>With Eclipse JDT 4.40 (the default), all 158 {@code cleanup.*} settings exported by Eclipse
+ * IDE are accounted for: 145 active action keys (68 native {@code org.eclipse.jdt.core.manipulation}
+ * cleanups, 3 headless adapters for {@code try_with_resource}, {@code organize_imports}, and
+ * {@code sort_members}, and 27 headless AST cleanups covering the {@code org.eclipse.jdt.ui}-only
+ * expression, control-flow, and modernization rules) plus 13 formatting/wizard metadata keys
+ * intentionally ignored because formatting is owned by {@link EclipseJdtFormatterStep}.
  *
  * <h2>Known limitations</h2>
  *
  * <p>The Java source level is configurable with {@link Builder#setJavaVersion(String)} and
  * defaults to 17, independently of the JDT version and host JVM. Type resolution uses the runtime
- * JRE, without a project dependency classpath. Only the actions in the headless cleanup registry run.
- *
- * <p>The current source is represented by an in-memory project, source root, package and
- * compilation unit. This supports import rewriting without importing the user's project into
- * an Eclipse workspace, but does not provide cross-file project resolution or workspace indexes.
+ * JRE against a single-file in-memory source model, without a project dependency classpath,
+ * cross-file resolution, or workspace indexes. Cleanups that require binary source attachments
+ * (such as {@code cleanup.replace_deprecated_calls} and {@code cleanup.replace_deprecated_fields})
+ * act conservatively as no-ops when bindings cannot be resolved. On Eclipse 4.39, the 5
+ * {@code Java50CleanUpCore} keys ({@code @Override}, {@code @Deprecated}, raw type arguments) are
+ * reported as unsupported because that class moved to {@code org.eclipse.jdt.core.manipulation} in
+ * Eclipse 4.40.
  *
  * <p>By default, enabled unsupported options, language-level incompatibilities and failed actions
  * produce warnings. A failed action leaves its input unchanged and other actions may continue.
  * {@link Builder#setStrict(boolean)} turns these diagnostics into build-failing Spotless lints.
- * A normal no-change result is not an error. Invalid source-version configuration always fails.
- *
- * <p>The step intentionally forces {@code cleanup.format_source_code} to {@code false}, since
- * formatting is handled separately by {@link EclipseJdtFormatterStep}.
+ * Disabled options, subordinate options whose master toggle is {@code false}, and formatting/UI
+ * metadata keys (including {@code cleanup.format_source_code}) are ignored in both modes.
+ * Invalid source-version configuration always fails.
  */
 public final class EclipseJdtCleanUpStep {
 
@@ -138,22 +122,48 @@ public final class EclipseJdtCleanUpStep {
 
 	private static FormatterFunc apply(EquoBasedStepBuilder.State state) throws ReflectiveOperationException {
 		JVM_SUPPORT.assertFormatterSupported(state.getSemanticVersion());
-		Class<?> implClass = state.getJarState().getClassLoader().loadClass(IMPL_FQN);
+		ClassLoader classLoader = state.getJarState().getClassLoader();
+		Class<?> implClass = classLoader.loadClass(IMPL_FQN);
+		Consumer<Path> instanceAreaRegistrar = area -> InstanceAreaCleaner.register(classLoader, area);
 		Object impl;
 		try {
-			impl = implClass.getConstructor(Properties.class, Map.class).newInstance(state.getPreferences(), state.getStepProperties());
+			impl = implClass.getConstructor(Properties.class, Map.class, Consumer.class)
+					.newInstance(state.getPreferences(), state.getStepProperties(), instanceAreaRegistrar);
 		} catch (InvocationTargetException e) {
-			throw Lint.atUndefinedLine(NAME, e.getCause().getMessage()).shortcut();
+			throw unwrapInvocationError(e);
 		}
 		Method method = implClass.getMethod(IMPL_METHOD, String.class, File.class);
 		FormatterFunc func = (FormatterFunc.NeedsFile) (input, file) -> {
 			try {
 				return (String) method.invoke(impl, input, file);
 			} catch (InvocationTargetException e) {
-				throw Lint.atUndefinedLine(NAME, e.getCause().getMessage()).shortcut();
+				throw unwrapInvocationError(e);
 			}
 		};
-		return JVM_SUPPORT.suggestLaterVersionOnError(state.getSemanticVersion(), func);
+		return preserveLintAcrossVersionHint(JVM_SUPPORT.suggestLaterVersionOnError(state.getSemanticVersion(), func));
+	}
+
+	static RuntimeException unwrapInvocationError(InvocationTargetException e) {
+		Throwable cause = e.getCause();
+		if (cause instanceof Error error) {
+			throw error;
+		}
+		String message = cause.getMessage();
+		String detail = (message == null || message.isBlank()) ? cause.getClass().getName() : message;
+		return Lint.atUndefinedLine("cleanup", detail).shortcut();
+	}
+
+	static FormatterFunc preserveLintAcrossVersionHint(FormatterFunc hinted) {
+		return (FormatterFunc.NeedsFile) (input, file) -> {
+			try {
+				return hinted.apply(input, file);
+			} catch (Exception e) {
+				if (e.getCause() instanceof RuntimeException cause && cause instanceof Lint.Has) {
+					throw cause;
+				}
+				throw e;
+			}
+		};
 	}
 
 	/** Tolerates {@code "4.39.0"} as an alias for {@code "4.39"} since the P2 repo URL is short-form only. */

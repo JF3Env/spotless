@@ -97,6 +97,67 @@ class CleanUpApplierTest {
 				.anyMatch(problem -> problem.isError());
 	}
 
+	@Test
+	void syntaxErrorSkipsCleanUpWithoutMutatingSource() {
+		String broken = "public class Foo { void broken( { }";
+		CleanUpFixtures.PreConditionTracker tracker = new CleanUpFixtures.PreConditionTracker();
+		String result = CleanUpApplier.apply(tracker, broken,
+				CleanUpConstants.DEFAULT_COMPILER_OPTIONS, new CleanUpDiagnostics(false), new File("Foo.java"));
+		assertThat(result).isEqualTo(broken);
+		assertThat(tracker.checkPreConditionsCalled).isFalse();
+		assertThat(CAPTURED_LOG).anySatisfy(record -> assertThat(record.getMessage())
+				.contains("syntax error", "Foo.java", "javaVersion"));
+
+		// Unresolved external types (non-syntax errors) and warnings must still allow cleanups to run.
+		String unresolved = "public class Foo { ExternalType field; }";
+		CleanUpFixtures.PreConditionTracker allowedError = new CleanUpFixtures.PreConditionTracker();
+		CleanUpApplier.apply(allowedError, unresolved,
+				CleanUpConstants.DEFAULT_COMPILER_OPTIONS, new CleanUpDiagnostics(false), new File("Foo.java"));
+		assertThat(allowedError.checkPreConditionsCalled).isTrue();
+
+		String warningOnly = "import java.util.List;\npublic class Foo {}";
+		Map<String, String> withUnusedImportWarning = new HashMap<>(CleanUpConstants.DEFAULT_COMPILER_OPTIONS);
+		withUnusedImportWarning.put(JavaCore.COMPILER_PB_UNUSED_IMPORT, JavaCore.WARNING);
+		CleanUpFixtures.PreConditionTracker allowedWarning = new CleanUpFixtures.PreConditionTracker();
+		CleanUpApplier.apply(allowedWarning, warningOnly,
+				withUnusedImportWarning, new CleanUpDiagnostics(false), new File("Foo.java"));
+		assertThat(allowedWarning.checkPreConditionsCalled).isTrue();
+	}
+
+	@Test
+	void checkPostConditionsRunsEvenWhenNoFixOrNullChangeOrExceptionOccurs() {
+		var postCalls = new java.util.concurrent.atomic.AtomicInteger();
+		ICleanUp noFix = new CleanUpFixtures.NoFix() {
+			@Override
+			public RefactoringStatus checkPreConditions(IJavaProject project, ICompilationUnit[] units, IProgressMonitor monitor) {
+				return null;
+			}
+
+			@Override
+			public RefactoringStatus checkPostConditions(IProgressMonitor monitor) {
+				postCalls.incrementAndGet();
+				return null;
+			}
+		};
+		assertThat(CleanUpApplier.apply(noFix, SOURCE)).isEqualTo(SOURCE);
+		assertThat(postCalls).hasValue(1);
+
+		ICleanUp nullChange = new CleanUpFixtures.NoFix() {
+			@Override
+			public ICleanUpFix createFix(CleanUpContext context) {
+				return monitor -> null;
+			}
+
+			@Override
+			public RefactoringStatus checkPostConditions(IProgressMonitor monitor) {
+				postCalls.incrementAndGet();
+				throw new IllegalStateException("ignored during unwind");
+			}
+		};
+		assertThat(CleanUpApplier.apply(nullChange, SOURCE)).isEqualTo(SOURCE);
+		assertThat(postCalls).hasValue(2);
+	}
+
 	private static final String SOURCE = "public class Foo {}";
 
 	private static final List<LogRecord> CAPTURED_LOG = new CopyOnWriteArrayList<>();

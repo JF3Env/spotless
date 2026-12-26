@@ -93,7 +93,10 @@ class StubCompilationUnitTest {
 	void getResourceReturnsTheFakeFile() {
 		StubCompilationUnit unit = new StubCompilationUnit(SOURCE, UNIT_NAME);
 		assertThat(unit.getResource()).isNotNull();
-		assertThat(unit.getResource().getName()).isEqualTo(CleanUpConstants.DEFAULT_UNIT_NAME);
+		assertThat(unit.getResource().getName()).isEqualTo(UNIT_NAME);
+		assertThat(unit.getResource().getProject()).isSameAs(unit.getJavaProject().getProject());
+		assertThat(unit.getBuffer().getOwner()).isSameAs(unit);
+		assertThat(unit.isStructureKnown()).isTrue();
 	}
 
 	@Test

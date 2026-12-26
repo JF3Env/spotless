@@ -58,6 +58,10 @@ public final class EclipseJdtSortMembers {
 				globalProperties.visibilityOrder);
 	}
 
+	public static String sortMembers(String code, boolean sortAll) {
+		return sortMember(code, new SortProperties(true, "", !sortAll, false, ""));
+	}
+
 	static String sortMember(String code, SortProperties globalProperties) {
 		SortProperties localProperties = localProperties(globalProperties, code);
 		if (!localProperties.enabled) {

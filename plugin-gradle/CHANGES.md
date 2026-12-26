@@ -5,13 +5,11 @@ We adhere to the [keepachangelog](https://keepachangelog.com/en/1.0.0/) format (
 ## [Unreleased]
 
 ### Added
-- Eclipse Clean Up also delegates wrapper-to-primitive conversion, StringBuffer-to-StringBuilder conversion, redundant modifiers/semicolons/super calls, bulk collection additions, collection copying and unnecessary varargs array removal to native Eclipse implementations.
-- Eclipse Clean Up delegates `var`, text blocks (including eligible string-builder sequences), multi-catch and inferred/diamond type-argument transformations to Eclipse's native implementations.
-- Add `eclipseCleanUp()` to apply Eclipse JDT Clean Up profiles, including pattern matching, switch expressions and enhanced for-loops using an in-memory Java source model. See the README for supported actions and headless-runtime limitations.
-- Eclipse Clean Up supports `javaVersion('21')` (default `17`) and opt-in `strict(true)`. Ignored actions now emit visible diagnostics, including unsupported enabled profile options and incompatible language levels.
+- `eclipseCleanUp()` now covers all 158 Eclipse JDT 4.40 `cleanup.*` keys (145 active action keys across native JDT cleanups, headless `organize_imports`/`sort_members`/`try_with_resource` adapters, and 27 headless AST cleanups for `jdt.ui`-only rules, plus 13 formatting/wizard keys intentionally ignored).
+- Add `eclipseCleanUp()` with `javaVersion('21')` (default `17`), `strict()` / `strict(true)`, `cacheDirectory(...)`, `withP2Mirrors(...)`, and `configFile` / `configXml` / `configProperties`. See the README for supported actions and headless-runtime limitations.
 
 ### Fixed
-- Eclipse Clean Up keeps its workspace in the temporary directory instead of creating URL-encoded workspace directories in the project.
+- Eclipse Clean Up respects master/subordinate toggles in exported Eclipse XML profiles, handles wildcard/module/external imports cleanly, and keeps its workspace in the temporary directory instead of creating URL-encoded workspace directories in the project.
 - `versionCatalog()` preserves entries when comments contain unmatched brackets, preserves commas inside quoted strings, and keeps significant line boundaries in multiline entries. ([#3042](https://github.com/diffplug/spotless/pull/3042))
 - `versionCatalog()` now reports unfinished entries as lints at their starting line. These fail formatting by default, so upgrading may expose catalog errors that previously caused silent data loss. ([#3042](https://github.com/diffplug/spotless/pull/3042))
 

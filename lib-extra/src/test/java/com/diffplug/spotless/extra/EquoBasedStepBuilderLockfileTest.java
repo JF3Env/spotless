@@ -110,8 +110,10 @@ class EquoBasedStepBuilderLockfileTest {
 		Provisioner mavenProvisioner = mock();
 		when(mavenProvisioner.provisionWithTransitives(eq(false), anyCollection()))
 				.thenReturn(Set.of(BundleClasspathFixture.create(tempDir)));
-		FormatterStep step = builderWithLockfilePath("/com/diffplug/spotless/extra/two-deps.lockfile",
-				p2Provisioner, mavenProvisioner).build();
+		EquoBasedStepBuilder builder = builderWithLockfilePath("/com/diffplug/spotless/extra/two-deps.lockfile",
+				p2Provisioner, mavenProvisioner);
+		builder.setCacheDirectory(tempDir.resolve("p2-cache").toFile());
+		FormatterStep step = builder.build();
 		BundleClasspathFixture.assertVisible(classLoader(step));
 		verifyNoInteractions(p2Provisioner);
 	}
@@ -122,8 +124,10 @@ class EquoBasedStepBuilderLockfileTest {
 		Provisioner mavenProvisioner = mock();
 		when(p2Provisioner.provisionP2Dependencies(any(), any(), any()))
 				.thenReturn(List.of(BundleClasspathFixture.create(tempDir)));
-		FormatterStep step = builderWithLockfilePath("/com/diffplug/spotless/extra/missing.lockfile",
-				p2Provisioner, mavenProvisioner).build();
+		EquoBasedStepBuilder builder = builderWithLockfilePath("/com/diffplug/spotless/extra/missing.lockfile",
+				p2Provisioner, mavenProvisioner);
+		builder.setCacheDirectory(tempDir.resolve("p2-cache").toFile());
+		FormatterStep step = builder.build();
 		BundleClasspathFixture.assertVisible(classLoader(step));
 		verifyNoInteractions(mavenProvisioner);
 	}

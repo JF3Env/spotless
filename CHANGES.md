@@ -12,10 +12,11 @@ We adhere to the [keepachangelog](https://keepachangelog.com/en/1.0.0/) format (
 ## [Unreleased]
 
 ### Added
-- Eclipse Clean Up also delegates wrapper-to-primitive conversion, StringBuffer-to-StringBuilder conversion, redundant modifiers/semicolons/super calls, bulk collection additions, collection copying and unnecessary varargs array removal to native Eclipse implementations.
-- Add `EclipseJdtCleanUpStep` for Eclipse Java Clean Up profiles, with configurable source levels and strict diagnostics. Native actions include `var`, text blocks, multi-catch, inferred/diamond type arguments, pattern matching, switch expressions and enhanced for-loops.
+- `EclipseJdtCleanUpStep` now covers all 158 Eclipse JDT 4.40 `cleanup.*` keys (145 active action keys across 68 native `org.eclipse.jdt.core.manipulation` cleanups, 3 headless adapters for `try_with_resource`/`organize_imports`/`sort_members`, and 27 headless AST cleanups for `jdt.ui`-only rules, plus 13 formatting/wizard keys intentionally ignored).
+- Add `EclipseJdtCleanUpStep` for Eclipse Java Clean Up profiles, with configurable source levels and strict diagnostics.
 
 ### Fixed
+- Eclipse Clean Up handles real exported Eclipse profiles without false unsupported-option warnings (respecting master/subordinate toggles), supports wildcard/module/external imports cleanly in `organize_imports`, seeds headless code templates for `add_missing_methods`, and enables `isStructureKnown()` for NLS tag cleanups.
 - Eclipse/P2 classpaths include nested `Bundle-ClassPath` jars from Maven Central, embedded lockfiles, and cached providers, so JDT's `JDIDebugPlugin` activator is available from `jdimodel.jar`. Bootstrap validation follows the effective cache on the isolated formatter classpath.
 - Eclipse Clean Up configures temporary OSGi bundle storage inside its workspace, avoiding null `getDataFile` results without creating encoded configuration directories in the project.
 - Eclipse Clean Up keeps its workspace in the temporary directory instead of creating URL-encoded `file%3A...` directories in the project, and removes it at JVM shutdown even when the formatter classloader has already been closed.

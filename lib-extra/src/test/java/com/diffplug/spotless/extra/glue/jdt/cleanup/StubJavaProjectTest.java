@@ -112,7 +112,10 @@ class StubJavaProjectTest {
 		Map<String, String> options = new java.util.HashMap<>(CleanUpConstants.compilerOptions("21"));
 		StubJavaProject project = new StubJavaProject(options);
 		options.clear();
-		assertThat(project.getOptions(false)).isUnmodifiable().containsEntry(JavaCore.COMPILER_SOURCE, "21");
+		Map<String, String> copy = project.getOptions(false);
+		assertThat(copy).containsEntry(JavaCore.COMPILER_SOURCE, "21");
+		copy.clear();
+		assertThat(project.getOptions(false)).containsEntry(JavaCore.COMPILER_SOURCE, "21");
 	}
 
 	@Test
