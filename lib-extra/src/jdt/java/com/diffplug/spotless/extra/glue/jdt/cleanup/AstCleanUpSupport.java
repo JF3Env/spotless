@@ -33,15 +33,18 @@ import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldAccess;
 import org.eclipse.jdt.core.dom.ITypeBinding;
+import org.eclipse.jdt.core.dom.IVariableBinding;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.InfixExpression;
 import org.eclipse.jdt.core.dom.InfixExpression.Operator;
 import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.ParenthesizedExpression;
+import org.eclipse.jdt.core.dom.PatternInstanceofExpression;
 import org.eclipse.jdt.core.dom.PrefixExpression;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.Statement;
+import org.eclipse.jdt.core.dom.ThisExpression;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.VariableDeclarationStatement;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
@@ -72,8 +75,19 @@ final class AstCleanUpSupport {
 
 	private static final Set<Operator> THROWING_INFIX_OPS = Set.of(Operator.DIVIDE, Operator.REMAINDER);
 
-	private static final Set<String> FLOATING_TYPES = Set.of(
-			"float", "double", "java.lang.Float", "java.lang.Double");
+	private static final Set<String> INTEGRAL_TYPES = Set.of(
+			"byte", "short", "int", "long", "char",
+			"java.lang.Byte", "java.lang.Short", "java.lang.Integer",
+			"java.lang.Long", "java.lang.Character");
+
+	private static final Set<String> BOXED_WRAPPER_TYPES = Set.of(
+			"java.lang.Boolean", "java.lang.Byte", "java.lang.Short", "java.lang.Character",
+			"java.lang.Integer", "java.lang.Long", "java.lang.Float", "java.lang.Double");
+
+	private static final Set<Integer> LITERAL_LEAF_TYPES = Set.of(
+			ASTNode.BOOLEAN_LITERAL, ASTNode.NUMBER_LITERAL, ASTNode.CHARACTER_LITERAL,
+			ASTNode.STRING_LITERAL, ASTNode.NULL_LITERAL, ASTNode.TYPE_LITERAL,
+			ASTNode.THIS_EXPRESSION);
 
 	private static final Set<Integer> TRANSFER_STATEMENT_TYPES = Set.of(
 			ASTNode.RETURN_STATEMENT, ASTNode.THROW_STATEMENT,
@@ -267,9 +281,23 @@ final class AstCleanUpSupport {
 		return null;
 	}
 
-	static boolean isFloatingPoint(Expression expr) {
-		ITypeBinding binding = expr.resolveTypeBinding();
-		return binding != null && FLOATING_TYPES.contains(binding.getQualifiedName());
+	static boolean isIntegral(Expression expr) {
+		return INTEGRAL_TYPES.contains(erasedName(expr.resolveTypeBinding()));
+	}
+
+	static boolean isBoxedWrapper(Expression expr) {
+		return BOXED_WRAPPER_TYPES.contains(erasedName(expr.resolveTypeBinding()));
+	}
+
+	static boolean containsPattern(ASTNode root) {
+		boolean[] found = {false};
+		root.accept(new ASTVisitor() {
+			@Override
+			public void endVisit(PatternInstanceofExpression node) {
+				found[0] = true;
+			}
+		});
+		return found[0];
 	}
 
 	static MethodInvocation asCall(ASTNode node, String name, int argCount) {
@@ -351,6 +379,32 @@ final class AstCleanUpSupport {
 	}
 
 	@SuppressWarnings("unchecked")
+	static boolean isStrictlyPassive(Expression expr) {
+		Expression e = unwrap(expr);
+		if (LITERAL_LEAF_TYPES.contains(e.getNodeType())) {
+			return true;
+		}
+		if (e instanceof SimpleName name) {
+			return name.resolveBinding() instanceof IVariableBinding vb
+					&& !Modifier.isVolatile(vb.getModifiers())
+					&& !isBoxedWrapper(e);
+		}
+		if (e instanceof FieldAccess access && access.getExpression() instanceof ThisExpression) {
+			IVariableBinding vb = access.resolveFieldBinding();
+			return vb != null && !Modifier.isVolatile(vb.getModifiers()) && !isBoxedWrapper(e);
+		}
+		if (e instanceof PrefixExpression prefix) {
+			return PASSIVE_PREFIX_OPS.contains(prefix.getOperator()) && isStrictlyPassive(prefix.getOperand());
+		}
+		if (e instanceof InfixExpression infix && !THROWING_INFIX_OPS.contains(infix.getOperator())) {
+			return isStrictlyPassive(infix.getLeftOperand())
+					&& isStrictlyPassive(infix.getRightOperand())
+					&& ((List<Expression>) infix.extendedOperands()).stream().allMatch(AstCleanUpSupport::isStrictlyPassive);
+		}
+		return false;
+	}
+
+	@SuppressWarnings("unchecked")
 	static boolean endsWithTransfer(Statement stmt) {
 		if (TRANSFER_STATEMENT_TYPES.contains(stmt.getNodeType())) {
 			return true;
@@ -374,7 +428,7 @@ final class AstCleanUpSupport {
 			return null;
 		}
 		boolean equality = inverted == Operator.EQUALS || inverted == Operator.NOT_EQUALS;
-		if (!equality && (isFloatingPoint(infix.getLeftOperand()) || isFloatingPoint(infix.getRightOperand()))) {
+		if (!equality && (!isIntegral(infix.getLeftOperand()) || !isIntegral(infix.getRightOperand()))) {
 			return null;
 		}
 		InfixExpression replacement = ctx.ast.newInfixExpression();

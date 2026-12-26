@@ -63,7 +63,8 @@ class HeadlessCleanUpsTest {
 				HeadlessCleanUps.sortMembers(),
 				HeadlessCleanUps.serialVersionId(),
 				HeadlessCleanUps.typeParameters(),
-				HeadlessCleanUps.variableDeclarationFinal()
+				HeadlessCleanUps.variableDeclarationFinal(),
+				HeadlessCleanUps.systemPropertyConstants()
 		}) {
 			cleanUp.setOptions(new MapCleanUpOptions(Map.of()));
 			assertThat(cleanUp.getRequirements().requiresAST()).isFalse();
@@ -996,6 +997,46 @@ class HeadlessCleanUpsTest {
 				.doesNotContain("final int param")
 				.doesNotContain("final int local");
 		assertThat(CleanUpApplier.apply(fieldsOnly, fieldsOut)).isEqualTo(fieldsOut);
+	}
+
+	@Test
+	void systemPropertyConstantsDelegatesSafePropertiesAndDisablesBoxedRewrites() throws Exception {
+		String lineSep = "class SysProps { String sep() { return System.getProperty(\"line.separator\"); } }\n";
+		CompilationUnit sepAst = CleanUpApplier.parse(lineSep,
+				com.diffplug.spotless.extra.glue.jdt.cleanup.CleanUpConstants.DEFAULT_COMPILER_OPTIONS, "SysProps.java");
+		CleanUpContext sepCtx = new CleanUpContext((org.eclipse.jdt.core.ICompilationUnit) sepAst.getTypeRoot(), sepAst);
+
+		ICleanUp masterOff = configured(HeadlessCleanUps.systemPropertyConstants(), Map.of(
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY, "false",
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_LINE_SEPARATOR, "true"));
+		assertThat(masterOff.getRequirements().requiresAST()).isFalse();
+		assertThat(masterOff.createFix(sepCtx)).isNull();
+
+		ICleanUp subKeyOff = configured(HeadlessCleanUps.systemPropertyConstants(), Map.of(
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY, "true",
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_LINE_SEPARATOR, "false",
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_PATH_SEPARATOR, "true"));
+		assertThat(subKeyOff.getRequirements().requiresAST()).isTrue();
+		assertThat(subKeyOff.createFix(sepCtx)).isNull();
+
+		ICleanUp cleanUp = configured(HeadlessCleanUps.systemPropertyConstants(), Map.of(
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY, "true",
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_LINE_SEPARATOR, "true",
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_BOXED, "true"));
+		assertThat(cleanUp.getRequirements().requiresAST()).isTrue();
+		assertThat(cleanUp.createFix(sepCtx)).isNotNull();
+
+		String boxedOnly = """
+				class BoxedProps {
+					int port() { return Integer.parseInt(System.getProperty("port", "0")); }
+					long big() { return Long.parseLong(System.getProperty("big", "3000000000")); }
+					int bad() { return Integer.parseInt(System.getProperty("bad", "not-a-number")); }
+					boolean flag() { return Boolean.parseBoolean(System.getProperty("flag")); }
+				}
+				""";
+		assertThat(CleanUpApplier.apply(cleanUp, boxedOnly,
+				com.diffplug.spotless.extra.glue.jdt.cleanup.CleanUpConstants.DEFAULT_COMPILER_OPTIONS,
+				new CleanUpDiagnostics(true), null)).isEqualTo(boxedOnly);
 	}
 
 	@Test

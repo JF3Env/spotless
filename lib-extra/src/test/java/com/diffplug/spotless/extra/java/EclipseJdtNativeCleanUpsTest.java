@@ -88,6 +88,10 @@ class EclipseJdtNativeCleanUpsTest extends ResourceHarness {
 						"cleanup.switch=true",
 						"public class Case { int f(int x) { if (x == 1) { return 10; } else if (x == 2) { return 20; } else if (x == 3) { return 30; } else { return 0; } } }",
 						"switch (x)"),
+				Arguments.of("use_switch_and_arrow_rules", "21",
+						"cleanup.switch=true\ncleanup.convert_to_switch_expressions=true",
+						"public class Case { int f(String m) { if (m.equals(\"a\")) { return 1; } if (m.equals(\"b\")) { return 2; } if (m.equals(\"c\")) { return 3; } return 0; } }",
+						"case null, default ->"),
 				Arguments.of("switch_for_instanceof_pattern", "21",
 						"cleanup.switch_for_instanceof_pattern=true",
 						"public class Case { int f(Object o) { if (o instanceof String s) { return s.length(); } else if (o instanceof Integer i) { return i; } else if (o instanceof Long l) { return (int) l.longValue(); } else { return 0; } } }",
@@ -193,9 +197,9 @@ class EclipseJdtNativeCleanUpsTest extends ResourceHarness {
 						"public class Case { boolean f(String a, String b) { String re = \"\\\\d+\"; return a.matches(re) && b.matches(re); } }",
 						"Pattern.compile"),
 				Arguments.of("system_property", "17",
-						"cleanup.system_property=true\ncleanup.system_property_line_separator=true",
-						"public class Case { String f() { return System.getProperty(\"line.separator\"); } }",
-						"System.lineSeparator()"),
+						"cleanup.system_property=true\ncleanup.system_property_line_separator=true\ncleanup.system_property_boolean=true",
+						"public class Case { String f() { int p = Integer.parseInt(System.getProperty(\"port\", \"0\")); long b = Long.parseLong(System.getProperty(\"big\", \"3000000000\")); boolean g = Boolean.parseBoolean(System.getProperty(\"flag\")); return System.getProperty(\"line.separator\") + p + b + g; } }",
+						"Boolean.getBoolean(\"flag\")"),
 				Arguments.of("arrays_fill", "17",
 						"cleanup.arrays_fill=true",
 						"public class Case { void f(int[] a) { for (int i = 0; i < a.length; i++) { a[i] = 7; } } }",
@@ -300,7 +304,7 @@ class EclipseJdtNativeCleanUpsTest extends ResourceHarness {
 				public class FullCase {
 					void z(String s, Map<String, Integer> src) {
 						long n = 42l;
-						if (s.trim().isEmpty())
+						if (s.strip().isEmpty())
 							return;
 						Map<String, Integer> m = new HashMap<>();
 						m.putAll(src);

@@ -126,16 +126,17 @@ class CleanUpRegistryTest {
 	@Test
 	void buildAllReturnsAllRegisteredCleanupsInOrder() {
 		List<ICleanUp> cleanUps = CleanUpRegistry.buildAll();
-		assertThat(cleanUps).hasSize(98);
+		assertThat(cleanUps).hasSize(100);
 		List<String> names = cleanUps.stream().map(c -> c.getClass().getSimpleName()).toList();
 		assertThat(names).containsSubsequence(
 				"UnusedCodeCleanUpCore",
 				"ControlStatementsCleanUp",
 				"Java50CleanUpCore",
 				"LambdaExpressionsCleanUpCore",
+				"SwitchExpressionsCleanUpCore",
 				"TryWithResourceCleanUp",
+				"SystemPropertyConstantsCleanUp",
 				"AddAllCleanUpCore",
-				"CollectionCloningCleanUpCore",
 				"StringConcatToTextBlockCleanUpCore",
 				"VarCleanUpCore",
 				"ModuleImportsCleanUpCore",
@@ -163,7 +164,7 @@ class CleanUpRegistryTest {
 		profile.setProperty("cleanup.collection_cloning", "true");
 		profile.setProperty("cleanup.sort_members", "true");
 		assertThat(CleanUpRegistry.buildFor(profile).stream().map(c -> c.getClass().getSimpleName()).toList())
-				.containsExactly("AddAllCleanUpCore", "CollectionCloningCleanUpCore", "SortMembersCleanUp");
+				.containsExactly("AddAllCleanUpCore", "AstRewriteCleanUp", "SortMembersCleanUp");
 		assertThat(CleanUpRegistry.buildFor(new Properties())).isEmpty();
 	}
 

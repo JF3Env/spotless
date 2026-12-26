@@ -18,17 +18,22 @@ package com.diffplug.spotless.extra.glue.jdt.cleanup;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.INFIX_PRECEDENCE;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.asBinary;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.isBoolean;
+import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.isPassive;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.isPassiveBoolean;
+import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.isType;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.negate;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.negatedOperand;
+import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.newCall;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.rewriteCleanUp;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.sameExpr;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.unwrap;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.wrapForParent;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.wrapInParens;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CHECK_SIGN_OF_BITWISE_OPERATION;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.EXPRESSIONS_USE_PARENTHESES;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.EXPRESSIONS_USE_PARENTHESES_ALWAYS;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.EXPRESSIONS_USE_PARENTHESES_NEVER;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.INVERT_EQUALS;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.NUMBER_SUFFIX;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.OPERAND_FACTORIZATION;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.PUSH_DOWN_NEGATION;
@@ -36,6 +41,7 @@ import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.STRICTLY_EQUA
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.TERNARY_OPERATOR;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.USE_LAZY_LOGICAL_OPERATOR;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -49,20 +55,29 @@ import org.eclipse.jdt.core.dom.ConditionalExpression;
 import org.eclipse.jdt.core.dom.ConstructorInvocation;
 import org.eclipse.jdt.core.dom.DoStatement;
 import org.eclipse.jdt.core.dom.Expression;
+import org.eclipse.jdt.core.dom.FieldAccess;
 import org.eclipse.jdt.core.dom.ForStatement;
+import org.eclipse.jdt.core.dom.IVariableBinding;
 import org.eclipse.jdt.core.dom.IfStatement;
 import org.eclipse.jdt.core.dom.InfixExpression;
 import org.eclipse.jdt.core.dom.InfixExpression.Operator;
+import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
+import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.NumberLiteral;
 import org.eclipse.jdt.core.dom.ParenthesizedExpression;
 import org.eclipse.jdt.core.dom.PrefixExpression;
+import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.ReturnStatement;
+import org.eclipse.jdt.core.dom.SimpleName;
+import org.eclipse.jdt.core.dom.StringLiteral;
 import org.eclipse.jdt.core.dom.StructuralPropertyDescriptor;
 import org.eclipse.jdt.core.dom.SuperConstructorInvocation;
 import org.eclipse.jdt.core.dom.SuperMethodInvocation;
 import org.eclipse.jdt.core.dom.SwitchExpression;
 import org.eclipse.jdt.core.dom.SwitchStatement;
+import org.eclipse.jdt.core.dom.TextBlock;
+import org.eclipse.jdt.core.dom.ThisExpression;
 import org.eclipse.jdt.core.dom.ThrowStatement;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.WhileStatement;
@@ -205,12 +220,14 @@ final class ExpressionCleanUps {
 				}
 				Operator op = infix.getOperator();
 				if (op == Operator.CONDITIONAL_AND || op == Operator.CONDITIONAL_OR) {
+					List<Expression> terms = new ArrayList<>();
+					collectLogicalOperands(infix, op, terms);
 					InfixExpression demorgan = ctx.ast.newInfixExpression();
 					demorgan.setOperator(op == Operator.CONDITIONAL_AND ? Operator.CONDITIONAL_OR : Operator.CONDITIONAL_AND);
-					demorgan.setLeftOperand(negate(ctx, infix.getLeftOperand()));
-					demorgan.setRightOperand(negate(ctx, infix.getRightOperand()));
-					for (Expression ext : (List<Expression>) infix.extendedOperands()) {
-						demorgan.extendedOperands().add(negate(ctx, ext));
+					demorgan.setLeftOperand(negate(ctx, terms.get(0)));
+					demorgan.setRightOperand(negate(ctx, terms.get(1)));
+					for (int i = 2; i < terms.size(); i++) {
+						demorgan.extendedOperands().add(negate(ctx, terms.get(i)));
 					}
 					ctx.rewrite.replace(node, wrapForParent(ctx.ast, node, demorgan), null);
 					return;
@@ -221,6 +238,20 @@ final class ExpressionCleanUps {
 				}
 			}
 		}));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void collectLogicalOperands(Expression expr, Operator op, List<Expression> out) {
+		Expression inner = unwrap(expr);
+		if (inner instanceof InfixExpression infix && infix.getOperator() == op) {
+			collectLogicalOperands(infix.getLeftOperand(), op, out);
+			collectLogicalOperands(infix.getRightOperand(), op, out);
+			for (Expression ext : (List<Expression>) infix.extendedOperands()) {
+				collectLogicalOperands(ext, op, out);
+			}
+			return;
+		}
+		out.add(expr);
 	}
 
 	private record SignedExpr(boolean positive, Expression base) {
@@ -319,7 +350,8 @@ final class ExpressionCleanUps {
 							return;
 						}
 						Expression common = pair.left.getLeftOperand();
-						if (!sameExpr(common, pair.right.getLeftOperand()) || !isPassiveBoolean(common)) {
+						if (!sameExpr(common, pair.right.getLeftOperand()) || !isPassiveBoolean(common)
+								|| !isPassive(pair.left.getRightOperand()) || !isPassive(pair.right.getRightOperand())) {
 							return;
 						}
 						InfixExpression combined = ctx.ast.newInfixExpression();
@@ -333,5 +365,138 @@ final class ExpressionCleanUps {
 						ctx.rewrite.replace(node, wrapForParent(ctx.ast, node, factored), null);
 					}
 				}));
+	}
+
+	@SuppressWarnings("unchecked")
+	static ICleanUp bitwiseConditionalExpression() {
+		return rewriteCleanUp("Use != 0 on non-negative bitwise mask", CHECK_SIGN_OF_BITWISE_OPERATION,
+				(ast, ctx) -> ast.accept(new ASTVisitor() {
+					@Override
+					public void endVisit(InfixExpression node) {
+						Operator op = node.getOperator();
+						Expression bitSide;
+						Expression zeroSide;
+						if (op == Operator.GREATER) {
+							bitSide = node.getLeftOperand();
+							zeroSide = node.getRightOperand();
+						} else if (op == Operator.LESS) {
+							bitSide = node.getRightOperand();
+							zeroSide = node.getLeftOperand();
+						} else {
+							return;
+						}
+						if (!isZeroLiteral(zeroSide) || !(unwrap(bitSide) instanceof InfixExpression bitwise)
+								|| bitwise.getOperator() != Operator.AND) {
+							return;
+						}
+						if (hasNonNegativeConstantOperand(bitwise)) {
+							ctx.rewrite.set(node, InfixExpression.OPERATOR_PROPERTY, Operator.NOT_EQUALS, null);
+						}
+					}
+				}));
+	}
+
+	private static boolean isZeroLiteral(Expression expr) {
+		return unwrap(expr) instanceof NumberLiteral lit
+				&& ("0".equals(lit.getToken()) || "0L".equalsIgnoreCase(lit.getToken()));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static boolean hasNonNegativeConstantOperand(InfixExpression bitwise) {
+		if (isNonNegativeIntConstant(bitwise.getLeftOperand()) || isNonNegativeIntConstant(bitwise.getRightOperand())) {
+			return true;
+		}
+		for (Expression ext : (List<Expression>) bitwise.extendedOperands()) {
+			if (isNonNegativeIntConstant(ext)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isNonNegativeIntConstant(Expression expr) {
+		Object val = expr.resolveConstantExpressionValue();
+		return (val instanceof Integer || val instanceof Long || val instanceof Short || val instanceof Byte)
+				&& ((Number) val).longValue() >= 0L;
+	}
+
+	static ICleanUp invertEquals() {
+		return rewriteCleanUp("Avoid NullPointerException on equals()", INVERT_EQUALS,
+				(ast, ctx) -> ast.accept(new ASTVisitor() {
+					@Override
+					public void endVisit(MethodInvocation node) {
+						if (node.getExpression() == null || node.arguments().size() != 1) {
+							return;
+						}
+						String methodName = node.getName().getIdentifier();
+						boolean ignoreCase = "equalsIgnoreCase".equals(methodName);
+						if (!ignoreCase && !"equals".equals(methodName)) {
+							return;
+						}
+						Expression receiver = node.getExpression();
+						Expression arg = (Expression) node.arguments().get(0);
+						if (isGuaranteedNonNullConstant(receiver) || !canInvertEqualsTarget(node, receiver, arg, ignoreCase)) {
+							return;
+						}
+						Expression unwrappedArg = unwrap(arg);
+						Expression newReceiver = unwrappedArg instanceof InfixExpression
+								? wrapInParens(ctx.ast, ctx.copy(unwrappedArg))
+								: ctx.copy(unwrappedArg);
+						ctx.rewrite.replace(node, newCall(ctx.ast, newReceiver, methodName, ctx.copy(unwrap(receiver))), null);
+					}
+				}));
+	}
+
+	private static boolean canInvertEqualsTarget(
+			MethodInvocation call, Expression receiver, Expression arg, boolean ignoreCase) {
+		Expression inner = unwrap(arg);
+		if (inner instanceof StringLiteral || inner instanceof TextBlock) {
+			return true;
+		}
+		if (inner instanceof ThisExpression) {
+			return !ignoreCase && !isInsideEqualsMethod(call);
+		}
+		if (inner instanceof InfixExpression infix && isType(infix, "java.lang.String")) {
+			return isPassive(receiver) && isPassive(inner);
+		}
+		if (isConstantVariable(inner)) {
+			return !ignoreCase || isType(inner, "java.lang.String");
+		}
+		return false;
+	}
+
+	private static boolean isGuaranteedNonNullConstant(Expression expr) {
+		Expression inner = unwrap(expr);
+		return inner instanceof StringLiteral || inner instanceof TextBlock || inner instanceof ThisExpression
+				|| inner instanceof InfixExpression || isConstantVariable(inner);
+	}
+
+	private static boolean isConstantVariable(Expression expr) {
+		IVariableBinding binding = null;
+		if (expr instanceof SimpleName sn && sn.resolveBinding() instanceof IVariableBinding vb) {
+			binding = vb;
+		} else if (expr instanceof QualifiedName qn && qn.resolveBinding() instanceof IVariableBinding vb) {
+			binding = vb;
+		} else if (expr instanceof FieldAccess fa) {
+			binding = fa.resolveFieldBinding();
+		}
+		if (binding == null) {
+			return false;
+		}
+		if (binding.isEnumConstant()) {
+			return true;
+		}
+		return !binding.getType().isPrimitive()
+				&& Modifier.isStatic(binding.getModifiers())
+				&& binding.getConstantValue() != null;
+	}
+
+	private static boolean isInsideEqualsMethod(ASTNode node) {
+		for (ASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+			if (cur instanceof MethodDeclaration md) {
+				return "equals".equals(md.getName().getIdentifier()) && md.parameters().size() == 1;
+			}
+		}
+		return false;
 	}
 }

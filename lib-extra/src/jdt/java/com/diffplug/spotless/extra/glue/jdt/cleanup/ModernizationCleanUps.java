@@ -31,6 +31,9 @@ import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.sam
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.singleFragment;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.unwrap;
 import static com.diffplug.spotless.extra.glue.jdt.cleanup.AstCleanUpSupport.wrapForParent;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.COLLECTION_CLONING;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_BOXED;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.INSTANCEOF;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.JOIN;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.MAP_CLONING;
@@ -54,6 +57,7 @@ import java.util.stream.Collectors;
 import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.Annotation;
+import org.eclipse.jdt.core.dom.ArrayAccess;
 import org.eclipse.jdt.core.dom.Assignment;
 import org.eclipse.jdt.core.dom.Block;
 import org.eclipse.jdt.core.dom.BooleanLiteral;
@@ -65,6 +69,7 @@ import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ExpressionStatement;
 import org.eclipse.jdt.core.dom.FieldAccess;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
+import org.eclipse.jdt.core.dom.ForStatement;
 import org.eclipse.jdt.core.dom.IBinding;
 import org.eclipse.jdt.core.dom.ITypeBinding;
 import org.eclipse.jdt.core.dom.IVariableBinding;
@@ -78,6 +83,7 @@ import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.NullLiteral;
 import org.eclipse.jdt.core.dom.NumberLiteral;
+import org.eclipse.jdt.core.dom.PostfixExpression;
 import org.eclipse.jdt.core.dom.PrefixExpression;
 import org.eclipse.jdt.core.dom.PrimitiveType;
 import org.eclipse.jdt.core.dom.QualifiedName;
@@ -90,6 +96,7 @@ import org.eclipse.jdt.core.dom.ThisExpression;
 import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.TypeLiteral;
+import org.eclipse.jdt.core.dom.VariableDeclarationExpression;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.VariableDeclarationStatement;
 import org.eclipse.jdt.core.dom.WhileStatement;
@@ -121,7 +128,19 @@ final class ModernizationCleanUps {
 			"java.util.Hashtable", "java.util.IdentityHashMap", "java.util.WeakHashMap",
 			"java.util.concurrent.ConcurrentHashMap");
 
-	private static final Set<String> TRIM_METHODS = Set.of("trim", "strip");
+	private static final Set<String> CLONABLE_COLLECTIONS = Set.of(
+			"java.util.ArrayList", "java.util.LinkedList", "java.util.Vector",
+			"java.util.HashSet", "java.util.LinkedHashSet",
+			"java.util.TreeSet", "java.util.concurrent.ConcurrentSkipListSet",
+			"java.util.ArrayDeque", "java.util.concurrent.ConcurrentLinkedDeque",
+			"java.util.concurrent.ConcurrentLinkedQueue", "java.util.concurrent.CopyOnWriteArrayList",
+			"java.util.concurrent.CopyOnWriteArraySet", "java.util.concurrent.LinkedBlockingDeque",
+			"java.util.concurrent.LinkedBlockingQueue", "java.util.concurrent.LinkedTransferQueue");
+
+	private static final Set<String> SORTED_COLLECTIONS = Set.of(
+			"java.util.TreeSet", "java.util.concurrent.ConcurrentSkipListSet");
+
+	private static final Set<String> TRIM_METHODS = Set.of("strip", "stripLeading", "stripTrailing");
 	private static final Set<String> MAP_VIEWS = Set.of("keySet", "values", "entrySet");
 	private static final Set<String> MAP_ZERO_ARG_DIRECT = Set.of("size", "isEmpty", "clear");
 	private static final Map<String, String> MAP_ONE_ARG_DIRECT = Map.of(
@@ -130,6 +149,10 @@ final class ModernizationCleanUps {
 	private static final Set<StructuralPropertyDescriptor> BOOLEAN_CONDITIONS = Set.of(
 			IfStatement.EXPRESSION_PROPERTY, WhileStatement.EXPRESSION_PROPERTY, DoStatement.EXPRESSION_PROPERTY);
 	private static final Set<String> HASH_HELPER_CALLS = Set.of("hashCode", "floatToIntBits");
+	private static final Set<String> HASH_RECEIVERS = Set.of(
+			"java.util.Objects", "java.lang.Boolean", "java.lang.Byte", "java.lang.Short",
+			"java.lang.Character", "java.lang.Integer", "java.lang.Long",
+			"java.lang.Float", "java.lang.Double");
 
 	private ModernizationCleanUps() {}
 
@@ -178,33 +201,71 @@ final class ModernizationCleanUps {
 		}));
 	}
 
-	@SuppressWarnings("unchecked")
 	static ICleanUp mapCloning() {
-		return rewriteCleanUp("Initialize map at creation", MAP_CLONING, (ast, ctx) -> ast.accept(new ASTVisitor() {
+		return cloningCleanUp("Initialize map at creation", MAP_CLONING,
+				CLONABLE_MAPS, "putAll", "java.util.Map", Set.of("java.util.TreeMap"), "java.util.SortedMap");
+	}
+
+	static ICleanUp collectionCloning() {
+		return cloningCleanUp("Initialize collection at creation", COLLECTION_CLONING,
+				CLONABLE_COLLECTIONS, "addAll", "java.util.Collection", SORTED_COLLECTIONS, "java.util.SortedSet");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static ICleanUp cloningCleanUp(String name, String optionKey, Set<String> clonableTypes,
+			String bulkMethod, String sourceBaseType, Set<String> sortedTargets, String sortedSourceType) {
+		return rewriteCleanUp(name, optionKey, (ast, ctx) -> ast.accept(new ASTVisitor() {
 			@Override
 			public void endVisit(Block block) {
 				List<Statement> stmts = block.statements();
 				for (int i = 0; i + 1 < stmts.size(); i++) {
 					VariableDeclarationFragment frag = singleFragment(stmts.get(i));
 					if (frag == null || !(frag.getInitializer() instanceof ClassInstanceCreation ctor)
-							|| !ctor.arguments().isEmpty() || ctor.getAnonymousClassDeclaration() != null
-							|| !CLONABLE_MAPS.contains(erasedName(ctor.resolveTypeBinding()))) {
+							|| !ctor.arguments().isEmpty()) {
 						continue;
 					}
-					MethodInvocation putAll = stmts.get(i + 1) instanceof ExpressionStatement es
-							? asCall(es.getExpression(), "putAll", 1)
+					String ctorType = erasedName(ctor.resolveTypeBinding());
+					if (!clonableTypes.contains(ctorType)) {
+						continue;
+					}
+					MethodInvocation bulkCall = stmts.get(i + 1) instanceof ExpressionStatement es
+							? asCall(es.getExpression(), bulkMethod, 1)
 							: null;
-					if (putAll != null && isNamed(putAll.getExpression(), frag.getName().getIdentifier())) {
-						Expression sourceMap = (Expression) putAll.arguments().get(0);
-						if (isSubType(sourceMap, "java.util.Map")) {
+					if (bulkCall != null && isNamed(bulkCall.getExpression(), frag.getName().getIdentifier())) {
+						Expression source = (Expression) bulkCall.arguments().get(0);
+						if (isSubType(source, sourceBaseType)
+								&& !(sortedTargets.contains(ctorType) && isSubType(source, sortedSourceType))) {
 							ctx.rewrite.getListRewrite(ctor, ClassInstanceCreation.ARGUMENTS_PROPERTY)
-									.insertLast(ctx.copy(sourceMap), null);
+									.insertLast(ctx.copy(source), null);
 							ctx.rewrite.remove(stmts.get(i + 1), null);
 						}
 					}
 				}
 			}
 		}));
+	}
+
+	static ICleanUp systemPropertyBoolean() {
+		return rewriteCleanUp("Use Boolean.getBoolean()",
+				opts -> opts.isEnabled(CONSTANTS_FOR_SYSTEM_PROPERTY) && opts.isEnabled(CONSTANTS_FOR_SYSTEM_PROPERTY_BOXED),
+				(ast, ctx) -> ast.accept(new ASTVisitor() {
+					@Override
+					public void endVisit(MethodInvocation node) {
+						if (asCall(node, "parseBoolean", 1) == null
+								|| node.getExpression() == null
+								|| !"java.lang.Boolean".equals(erasedName(node.getExpression().resolveTypeBinding()))) {
+							return;
+						}
+						MethodInvocation getProp = asCall(unwrap((Expression) node.arguments().get(0)), "getProperty", 1);
+						if (getProp == null || getProp.getExpression() == null
+								|| !"java.lang.System".equals(erasedName(getProp.getExpression().resolveTypeBinding()))) {
+							return;
+						}
+						Expression key = (Expression) getProp.arguments().get(0);
+						ctx.rewrite.replace(node,
+								newCall(ctx.ast, ctx.ast.newSimpleName("Boolean"), "getBoolean", ctx.copy(key)), null);
+					}
+				}));
 	}
 
 	static ICleanUp primitiveParsing() {
@@ -260,13 +321,25 @@ final class ModernizationCleanUps {
 		return binding == null ? null : WRAPPERS.get(binding.getQualifiedName());
 	}
 
+	private static WrapperSpec unboxSpecOf(Expression expr) {
+		if (!(unwrap(expr) instanceof MethodInvocation call) || !call.arguments().isEmpty()) {
+			return null;
+		}
+		WrapperSpec spec = wrapperSpecOf(call.getExpression());
+		return spec != null && spec.unboxMethod.equals(call.getName().getIdentifier()) ? spec : null;
+	}
+
+	private static boolean isVarDeclaration(ASTNode node) {
+		return (node instanceof VariableDeclarationStatement decl && decl.getType().isVar())
+				|| (node instanceof VariableDeclarationExpression expr && expr.getType().isVar());
+	}
+
 	static ICleanUp useUnboxing() {
 		return rewriteCleanUp("Use unboxing", USE_UNBOXING, (ast, ctx) -> ast.accept(new ASTVisitor() {
 			@Override
 			public void endVisit(MethodInvocation node) {
-				WrapperSpec spec = node.arguments().isEmpty() ? wrapperSpecOf(node.getExpression()) : null;
-				if (spec != null && spec.unboxMethod.equals(node.getName().getIdentifier())
-						&& expectsPrimitive(node, spec.primitive)) {
+				WrapperSpec spec = unboxSpecOf(node);
+				if (spec != null && expectsPrimitive(node, spec.primitive)) {
 					ctx.rewrite.replace(node, ctx.copy(node.getExpression()), null);
 				}
 			}
@@ -276,7 +349,7 @@ final class ModernizationCleanUps {
 	private static boolean expectsPrimitive(MethodInvocation node, String primitive) {
 		ASTNode parent = node.getParent();
 		if (parent instanceof VariableDeclarationFragment frag) {
-			return isType(frag.getName(), primitive);
+			return !isVarDeclaration(frag.getParent()) && isType(frag.getName(), primitive);
 		}
 		if (parent instanceof Assignment assign) {
 			return isType(assign.getLeftHandSide(), primitive);
@@ -291,7 +364,11 @@ final class ModernizationCleanUps {
 		if (parent instanceof InfixExpression infix && infix.extendedOperands().isEmpty()) {
 			Expression other = infix.getLeftOperand() == node ? infix.getRightOperand() : infix.getLeftOperand();
 			ITypeBinding otherType = other.resolveTypeBinding();
-			return otherType != null && otherType.isPrimitive();
+			if (otherType == null || !otherType.isPrimitive()) {
+				return false;
+			}
+			Operator op = infix.getOperator();
+			return (op != Operator.EQUALS && op != Operator.NOT_EQUALS) || unboxSpecOf(other) == null;
 		}
 		return false;
 	}
@@ -472,23 +549,31 @@ final class ModernizationCleanUps {
 			return null;
 		}
 		Expression term = unwrap(sum.getRightOperand());
+		Expression extracted = null;
 		if (term instanceof ConditionalExpression cond) {
 			Expression nullable = nullCheckedExpr(cond.getExpression(), Operator.EQUALS);
 			MethodInvocation hashCall = asCall(cond.getElseExpression(), "hashCode", 0);
 			if (nullable != null && isNumber(cond.getThenExpression(), "0")
 					&& hashCall != null && hashCall.getExpression() != null
 					&& sameExpr(hashCall.getExpression(), nullable)) {
-				return nullable;
+				extracted = nullable;
+			} else if (isNumber(cond.getThenExpression(), "1231") && isNumber(cond.getElseExpression(), "1237")) {
+				extracted = cond.getExpression();
 			}
-			return isNumber(cond.getThenExpression(), "1231") && isNumber(cond.getElseExpression(), "1237")
-					? cond.getExpression()
-					: null;
+		} else if (term instanceof MethodInvocation call && call.arguments().size() == 1
+				&& HASH_HELPER_CALLS.contains(call.getName().getIdentifier())
+				&& call.getExpression() != null
+				&& HASH_RECEIVERS.contains(erasedName(call.getExpression().resolveTypeBinding()))) {
+			extracted = (Expression) call.arguments().get(0);
+		} else if (term instanceof SimpleName || term instanceof FieldAccess) {
+			extracted = term;
 		}
-		if (term instanceof MethodInvocation call && call.arguments().size() == 1
-				&& HASH_HELPER_CALLS.contains(call.getName().getIdentifier())) {
-			return (Expression) call.arguments().get(0);
-		}
-		return term instanceof SimpleName || term instanceof FieldAccess ? term : null;
+		return extracted != null && !isArray(extracted) ? extracted : null;
+	}
+
+	private static boolean isArray(Expression expr) {
+		ITypeBinding binding = expr.resolveTypeBinding();
+		return binding == null || binding.isArray();
 	}
 
 	static ICleanUp instanceofKeyword() {
@@ -510,66 +595,158 @@ final class ModernizationCleanUps {
 		}));
 	}
 
+	private record JoinMatch(Statement toRemoveExtra, Statement loop, Expression delimiter, Expression source, int nextIndex) {}
+
 	@SuppressWarnings("unchecked")
 	static ICleanUp stringJoin() {
 		return rewriteCleanUp("Use String.join()", JOIN, (ast, ctx) -> ast.accept(new ASTVisitor() {
 			@Override
 			public void endVisit(Block block) {
 				List<Statement> stmts = block.statements();
-				for (int i = 0; i + 2 < stmts.size(); i++) {
+				for (int i = 0; i < stmts.size(); i++) {
 					VariableDeclarationFragment frag = singleFragment(stmts.get(i));
 					if (frag == null || !(frag.getInitializer() instanceof ClassInstanceCreation ctor)
-							|| !ctor.arguments().isEmpty() || !isType(ctor, "java.lang.StringBuilder")
-							|| !(stmts.get(i + 1) instanceof EnhancedForStatement loop)) {
+							|| !ctor.arguments().isEmpty() || !isType(ctor, "java.lang.StringBuilder")) {
 						continue;
 					}
 					String sbName = frag.getName().getIdentifier();
-					Expression delimiter = extractJoinDelimiter(loop, sbName);
-					if (delimiter == null || !isStringCollectionOrArray(loop.getExpression())) {
+					JoinMatch match = matchFirstFlagJoin(stmts, i, sbName);
+					if (match == null) {
+						match = matchIndexedJoin(stmts, i, sbName);
+					}
+					if (match == null || !(match.delimiter instanceof StringLiteral)
+							|| !isStringCollectionOrArray(match.source)) {
 						continue;
 					}
-					List<SimpleName> refs = findNames(stmts.get(i + 2), sbName);
+					List<SimpleName> refs = findNames(stmts.get(match.nextIndex), sbName);
 					if (refs.size() != 1) {
 						continue;
 					}
 					MethodInvocation toStr = asCall(refs.get(0).getParent(), "toString", 0);
-					if (toStr == null || toStr.getExpression() != refs.get(0) || isUsedInTail(stmts, i + 3, sbName)) {
+					if (toStr == null || toStr.getExpression() != refs.get(0)
+							|| isUsedInTail(stmts, match.nextIndex + 1, sbName)) {
 						continue;
 					}
 					ctx.rewrite.remove(stmts.get(i), null);
-					ctx.rewrite.remove(loop, null);
+					if (match.toRemoveExtra != null) {
+						ctx.rewrite.remove(match.toRemoveExtra, null);
+					}
+					ctx.rewrite.remove(match.loop, null);
 					ctx.rewrite.replace(toStr,
 							newCall(ctx.ast, ctx.ast.newSimpleName("String"), "join",
-									ctx.copy(delimiter), ctx.copy(loop.getExpression())),
+									ctx.copy(match.delimiter), ctx.copy(match.source)),
 							null);
 				}
 			}
 		}));
 	}
 
-	private static Expression extractJoinDelimiter(EnhancedForStatement loop, String sbName) {
-		if (!(loop.getBody() instanceof Block body) || body.statements().size() != 2) {
+	@SuppressWarnings("unchecked")
+	private static JoinMatch matchFirstFlagJoin(List<Statement> stmts, int sbIndex, String sbName) {
+		if (sbIndex + 3 >= stmts.size()) {
+			return null;
+		}
+		VariableDeclarationFragment firstFrag = singleFragment(stmts.get(sbIndex + 1));
+		if (firstFrag == null || !(firstFrag.getInitializer() instanceof BooleanLiteral lit) || !lit.booleanValue()
+				|| !(stmts.get(sbIndex + 2) instanceof EnhancedForStatement loop)
+				|| !(loop.getBody() instanceof Block body)) {
+			return null;
+		}
+		String firstName = firstFrag.getName().getIdentifier();
+		if (isUsedInTail(stmts, sbIndex + 3, firstName)) {
+			return null;
+		}
+		List<Statement> bodyStmts = body.statements();
+		Expression delim = null;
+		Statement appendItemStmt = null;
+		if (bodyStmts.size() == 2 && bodyStmts.get(0) instanceof IfStatement guard
+				&& isNamed(unwrap(guard.getExpression()), firstName)
+				&& isAssignFalse(singleStatement(guard.getThenStatement()), firstName)) {
+			delim = appendArg(singleStatement(guard.getElseStatement()), sbName);
+			appendItemStmt = bodyStmts.get(1);
+		} else if (bodyStmts.size() == 3 && bodyStmts.get(0) instanceof IfStatement guard
+				&& guard.getElseStatement() == null
+				&& isNamed(negatedOperand(guard.getExpression()), firstName)
+				&& isAssignFalse(bodyStmts.get(1), firstName)) {
+			delim = appendArg(singleStatement(guard.getThenStatement()), sbName);
+			appendItemStmt = bodyStmts.get(2);
+		}
+		if (!isNamed(appendArg(appendItemStmt, sbName), loop.getParameter().getName().getIdentifier())) {
+			return null;
+		}
+		return new JoinMatch(stmts.get(sbIndex + 1), loop, delim, loop.getExpression(), sbIndex + 3);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static JoinMatch matchIndexedJoin(List<Statement> stmts, int sbIndex, String sbName) {
+		if (sbIndex + 2 >= stmts.size()
+				|| !(stmts.get(sbIndex + 1) instanceof ForStatement loop)
+				|| loop.initializers().size() != 1 || loop.updaters().size() != 1
+				|| !(loop.initializers().get(0) instanceof VariableDeclarationExpression initExpr)
+				|| initExpr.fragments().size() != 1
+				|| !(loop.getBody() instanceof Block body) || body.statements().size() != 2) {
+			return null;
+		}
+		VariableDeclarationFragment idxFrag = (VariableDeclarationFragment) initExpr.fragments().get(0);
+		String idxName = idxFrag.getName().getIdentifier();
+		if (!isNumber(idxFrag.getInitializer(), "0") || !isUnitIncrement((Expression) loop.updaters().get(0), idxName)) {
+			return null;
+		}
+		InfixExpression bound = asBinary(loop.getExpression(), Operator.LESS);
+		if (bound == null || !isNamed(bound.getLeftOperand(), idxName)) {
 			return null;
 		}
 		if (!(body.statements().get(0) instanceof IfStatement guard) || guard.getElseStatement() != null
-				|| !isNonEmptyBuilderCheck(guard.getExpression(), sbName)) {
+				|| !isPositiveIndexCheck(guard.getExpression(), idxName)) {
 			return null;
 		}
 		Expression delim = appendArg(singleStatement(guard.getThenStatement()), sbName);
 		Expression item = appendArg((Statement) body.statements().get(1), sbName);
-		return isNamed(item, loop.getParameter().getName().getIdentifier())
-				&& isSubType(delim, "java.lang.CharSequence") ? delim : null;
+		Expression source = matchIndexedSource(bound.getRightOperand(), item, idxName);
+		if (source == null) {
+			return null;
+		}
+		return new JoinMatch(null, loop, delim, source, sbIndex + 2);
 	}
 
-	private static boolean isNonEmptyBuilderCheck(Expression cond, String sbName) {
+	private static boolean isAssignFalse(Statement stmt, String varName) {
+		return stmt instanceof ExpressionStatement es
+				&& es.getExpression() instanceof Assignment assign
+				&& assign.getOperator() == Assignment.Operator.ASSIGN
+				&& isNamed(assign.getLeftHandSide(), varName)
+				&& assign.getRightHandSide() instanceof BooleanLiteral lit && !lit.booleanValue();
+	}
+
+	private static boolean isUnitIncrement(Expression expr, String varName) {
+		return (expr instanceof PostfixExpression post
+				&& post.getOperator() == PostfixExpression.Operator.INCREMENT
+				&& isNamed(post.getOperand(), varName))
+				|| (expr instanceof PrefixExpression pre
+						&& pre.getOperator() == PrefixExpression.Operator.INCREMENT
+						&& isNamed(pre.getOperand(), varName));
+	}
+
+	private static boolean isPositiveIndexCheck(Expression cond, String idxName) {
 		Expression c = unwrap(cond);
-		if (c instanceof InfixExpression inf
-				&& (inf.getOperator() == Operator.GREATER || inf.getOperator() == Operator.NOT_EQUALS)) {
-			MethodInvocation len = asCall(inf.getLeftOperand(), "length", 0);
-			return len != null && isNamed(len.getExpression(), sbName) && isNumber(inf.getRightOperand(), "0");
+		return c instanceof InfixExpression inf
+				&& (inf.getOperator() == Operator.GREATER || inf.getOperator() == Operator.NOT_EQUALS)
+				&& isNamed(inf.getLeftOperand(), idxName) && isNumber(inf.getRightOperand(), "0");
+	}
+
+	private static Expression matchIndexedSource(Expression boundExpr, Expression itemExpr, String idxName) {
+		if (boundExpr instanceof QualifiedName qn && "length".equals(qn.getName().getIdentifier())
+				&& itemExpr instanceof ArrayAccess aa
+				&& sameExpr(qn.getQualifier(), aa.getArray()) && isNamed(aa.getIndex(), idxName)) {
+			return qn.getQualifier();
 		}
-		MethodInvocation isEmpty = asCall(negatedOperand(c), "isEmpty", 0);
-		return isEmpty != null && isNamed(isEmpty.getExpression(), sbName);
+		MethodInvocation sizeCall = asCall(boundExpr, "size", 0);
+		MethodInvocation getCall = asCall(itemExpr, "get", 1);
+		if (sizeCall != null && sizeCall.getExpression() != null && getCall != null && getCall.getExpression() != null
+				&& sameExpr(sizeCall.getExpression(), getCall.getExpression())
+				&& isNamed((ASTNode) getCall.arguments().get(0), idxName)) {
+			return sizeCall.getExpression();
+		}
+		return null;
 	}
 
 	private static Expression appendArg(Statement stmt, String sbName) {
@@ -606,7 +783,7 @@ final class ModernizationCleanUps {
 					@Override
 					public void endVisit(Block block) {
 						List<Statement> stmts = block.statements();
-						for (int i = 0; i + 2 < stmts.size(); i++) {
+						for (int i = 0; i < stmts.size(); i++) {
 							VariableDeclarationFragment frag = singleFragment(stmts.get(i));
 							if (frag == null || frag.getInitializer() == null || frag.getInitializer() instanceof NullLiteral) {
 								continue;
@@ -615,24 +792,24 @@ final class ModernizationCleanUps {
 							if (!hasQualifiedName(decl.getType().resolveBinding(), "java.lang.String")) {
 								continue;
 							}
+							IVariableBinding varBinding = frag.resolveBinding();
 							String varName = frag.getName().getIdentifier();
 							List<Assignment> appends = new ArrayList<>();
 							int j = i + 1;
 							while (j < stmts.size() && stmts.get(j) instanceof ExpressionStatement es
 									&& es.getExpression() instanceof Assignment assign
 									&& assign.getOperator() == Assignment.Operator.PLUS_ASSIGN
-									&& isNamed(assign.getLeftHandSide(), varName)) {
+									&& assign.getLeftHandSide() instanceof SimpleName lhs
+									&& varBinding.isEqualTo(lhs.resolveBinding())) {
 								appends.add(assign);
 								j++;
 							}
-							if (appends.size() < 2) {
+							if (appends.size() < 2
+									|| appends.stream().anyMatch(a -> referencesVar(a.getRightHandSide(), varName, varBinding))) {
 								continue;
 							}
-							List<SimpleName> tailNames = new ArrayList<>();
-							for (int k = j; k < stmts.size(); k++) {
-								tailNames.addAll(findNames(stmts.get(k), varName));
-							}
-							if (tailNames.isEmpty() || tailNames.stream().anyMatch(ModernizationCleanUps::isAssignmentTarget)) {
+							List<SimpleName> tailReads = collectSafeTailReads(stmts, j, varName, varBinding);
+							if (tailReads.isEmpty()) {
 								continue;
 							}
 							ctx.rewrite.replace(decl.getType(), ctx.ast.newSimpleType(ctx.ast.newSimpleName("StringBuilder")), null);
@@ -642,14 +819,48 @@ final class ModernizationCleanUps {
 										newCall(ctx.ast, ctx.ast.newSimpleName(varName), "append", ctx.copy(append.getRightHandSide())),
 										null);
 							}
-							for (SimpleName read : tailNames) {
-								if (!(read.getParent() instanceof FieldAccess)) {
-									ctx.rewrite.replace(read, newCall(ctx.ast, ctx.ast.newSimpleName(varName), "toString"), null);
-								}
+							for (SimpleName read : tailReads) {
+								ctx.rewrite.replace(read, newCall(ctx.ast, ctx.ast.newSimpleName(varName), "toString"), null);
 							}
 						}
 					}
 				}));
+	}
+
+	private static boolean referencesVar(Expression expr, String varName, IVariableBinding varBinding) {
+		for (SimpleName name : findNames(expr, varName)) {
+			IBinding resolved = name.resolveBinding();
+			if (varBinding.isEqualTo(resolved) || (resolved == null && !isMemberName(name))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static List<SimpleName> collectSafeTailReads(
+			List<Statement> stmts, int fromIndex, String varName, IVariableBinding varBinding) {
+		List<SimpleName> reads = new ArrayList<>();
+		for (int k = fromIndex; k < stmts.size(); k++) {
+			for (SimpleName name : findNames(stmts.get(k), varName)) {
+				IBinding resolved = name.resolveBinding();
+				if (varBinding.isEqualTo(resolved)) {
+					if (isAssignmentTarget(name)) {
+						return List.of();
+					}
+					reads.add(name);
+				} else if (resolved == null && !isMemberName(name)) {
+					return List.of();
+				}
+			}
+		}
+		return reads;
+	}
+
+	private static boolean isMemberName(SimpleName name) {
+		ASTNode parent = name.getParent();
+		return (parent instanceof FieldAccess fa && fa.getName() == name)
+				|| (parent instanceof QualifiedName qn && qn.getName() == name)
+				|| (parent instanceof MethodInvocation mi && mi.getName() == name);
 	}
 
 	private static boolean isAssignmentTarget(SimpleName name) {

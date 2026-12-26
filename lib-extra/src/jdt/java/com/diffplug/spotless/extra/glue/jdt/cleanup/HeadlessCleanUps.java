@@ -18,6 +18,14 @@ package com.diffplug.spotless.extra.glue.jdt.cleanup;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.ADD_MISSING_SERIAL_VERSION_ID;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.ADD_MISSING_SERIAL_VERSION_ID_DEFAULT;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.ADD_MISSING_SERIAL_VERSION_ID_GENERATED;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_BOXED;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_FILE_ENCODING;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_FILE_SEPARATOR;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_JAVA_RUNTIME_VERSION;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_JAVA_SPECIFICATION_VERSION;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_LINE_SEPARATOR;
+import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_PATH_SEPARATOR;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.INSERT_INFERRED_TYPE_ARGUMENTS;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.ORGANIZE_IMPORTS;
 import static org.eclipse.jdt.internal.corext.fix.CleanUpConstants.REMOVE_REDUNDANT_TYPE_ARGUMENTS;
@@ -92,6 +100,8 @@ import org.eclipse.jdt.internal.corext.fix.PotentialProgrammingProblemsFixCore;
 import org.eclipse.jdt.internal.corext.fix.TryWithResourceFixCore;
 import org.eclipse.jdt.internal.corext.fix.TypeParametersFixCore;
 import org.eclipse.jdt.internal.ui.fix.AbstractCleanUp;
+import org.eclipse.jdt.internal.ui.fix.ConstantsForSystemPropertiesCleanUpCore;
+import org.eclipse.jdt.internal.ui.fix.MapCleanUpOptions;
 import org.eclipse.jdt.internal.ui.fix.TypeParametersCleanUpCore;
 import org.eclipse.jdt.internal.ui.text.correction.ProblemLocation;
 import org.eclipse.jdt.ui.cleanup.CleanUpContext;
@@ -137,6 +147,43 @@ final class HeadlessCleanUps {
 
 	static ICleanUp variableDeclarationFinal() {
 		return new VariableDeclarationFinalCleanUp();
+	}
+
+	static ICleanUp systemPropertyConstants() {
+		return new SystemPropertyConstantsCleanUp();
+	}
+
+	private static final class SystemPropertyConstantsCleanUp extends AbstractCleanUp {
+		private static final List<String> SAFE_SUB_KEYS = List.of(
+				CONSTANTS_FOR_SYSTEM_PROPERTY_FILE_ENCODING,
+				CONSTANTS_FOR_SYSTEM_PROPERTY_FILE_SEPARATOR,
+				CONSTANTS_FOR_SYSTEM_PROPERTY_JAVA_RUNTIME_VERSION,
+				CONSTANTS_FOR_SYSTEM_PROPERTY_JAVA_SPECIFICATION_VERSION,
+				CONSTANTS_FOR_SYSTEM_PROPERTY_LINE_SEPARATOR,
+				CONSTANTS_FOR_SYSTEM_PROPERTY_PATH_SEPARATOR);
+		private final ConstantsForSystemPropertiesCleanUpCore delegate = new ConstantsForSystemPropertiesCleanUpCore();
+
+		@Override
+		public void setOptions(CleanUpOptions options) {
+			Map<String, String> filtered = new HashMap<>();
+			filtered.put(CONSTANTS_FOR_SYSTEM_PROPERTY,
+					options.isEnabled(CONSTANTS_FOR_SYSTEM_PROPERTY) ? CleanUpOptions.TRUE : CleanUpOptions.FALSE);
+			filtered.put(CONSTANTS_FOR_SYSTEM_PROPERTY_BOXED, CleanUpOptions.FALSE);
+			for (String key : SAFE_SUB_KEYS) {
+				filtered.put(key, options.isEnabled(key) ? CleanUpOptions.TRUE : CleanUpOptions.FALSE);
+			}
+			delegate.setOptions(new MapCleanUpOptions(filtered));
+		}
+
+		@Override
+		public CleanUpRequirements getRequirements() {
+			return delegate.getRequirements();
+		}
+
+		@Override
+		public ICleanUpFix createFix(CleanUpContext context) throws CoreException {
+			return delegate.createFix(context);
+		}
 	}
 
 	private static final class TryWithResourceCleanUp extends AbstractCleanUp {
