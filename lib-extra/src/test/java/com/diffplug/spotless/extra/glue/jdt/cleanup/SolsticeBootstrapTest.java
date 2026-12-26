@@ -112,7 +112,7 @@ class SolsticeBootstrapTest {
 		URL location = (URL) getUrl.invoke(instanceLocation);
 		Path instanceArea = Path.of(location.toURI());
 		assertThat(instanceArea).isAbsolute().isDirectory();
-		assertThat(instanceArea.getParent()).isEqualTo(Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath());
+		assertThat(instanceArea.getParent().toRealPath()).isEqualTo(Path.of(System.getProperty("java.io.tmpdir")).toRealPath());
 		assertThat(instanceArea.getFileName().toString()).startsWith("spotless-jdt-cleanup");
 		Object debugBundle = loader.loadClass("org.eclipse.core.runtime.Platform")
 				.getMethod("getBundle", String.class).invoke(null, "org.eclipse.jdt.debug");

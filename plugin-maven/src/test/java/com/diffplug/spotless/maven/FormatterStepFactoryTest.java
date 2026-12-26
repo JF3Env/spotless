@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipOutputStream;
 
 import org.eclipse.aether.RepositorySystemSession;
 import org.eclipse.aether.repository.LocalRepository;
@@ -86,8 +87,7 @@ class FormatterStepFactoryTest {
 
 		AtomicReference<Collection<String>> actualCoordinates = new AtomicReference<>();
 		AtomicBoolean p2WasQueried = new AtomicBoolean();
-		File fakeJar = tempDir.resolve("fake.jar").toFile();
-		Files.write(fakeJar.toPath(), new byte[]{0});
+		File fakeJar = createEmptyJar();
 
 		FormatterStep step = factory.newFormatterStep(new FormatterStepConfig(
 				UTF_8,
@@ -132,8 +132,7 @@ class FormatterStepFactoryTest {
 
 	private void assertP2ProvisionerReceives(FormatterStepFactory factory, File expectedCacheDirectory) throws Exception {
 		AtomicReference<File> actualCacheDirectory = new AtomicReference<>();
-		File fakeJar = tempDir.resolve("fake.jar").toFile();
-		Files.write(fakeJar.toPath(), new byte[]{0});
+		File fakeJar = createEmptyJar();
 
 		FormatterStep step = factory.newFormatterStep(new FormatterStepConfig(
 				UTF_8,
@@ -151,6 +150,14 @@ class FormatterStepFactoryTest {
 		int unused = step.hashCode();
 
 		assertThat(actualCacheDirectory.get()).isEqualTo(expectedCacheDirectory);
+	}
+
+	private File createEmptyJar() throws Exception {
+		File fakeJar = tempDir.resolve("fake.jar").toFile();
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(fakeJar.toPath()))) {
+			// Empty valid zip/jar so NestedJarClasspath can inspect it without ZipException.
+		}
+		return fakeJar;
 	}
 
 	private Field cacheDirectoryField(FormatterStepFactory factory) throws NoSuchFieldException {
