@@ -29,25 +29,17 @@ import org.eclipse.jdt.internal.ui.fix.AddAllCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ArrayWithCurlyCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ArraysFillCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.AutoboxingCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.BitwiseConditionalExpressionCleanupCore;
 import org.eclipse.jdt.internal.ui.fix.BooleanLiteralCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.BooleanValueRatherThanComparisonCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.BreakLoopCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.CodeStyleCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.CollectionCloningCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ComparingOnCriteriaCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.ConstantsForSystemPropertiesCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.ControlFlowMergeCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ControlStatementsCleanUp;
 import org.eclipse.jdt.internal.ui.fix.ConvertLoopCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.DoWhileRatherThanWhileCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.DoubleNegationCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ElseIfCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.EmbeddedIfCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.EvaluateNullableCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.ExtractIncrementCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.InlineDeprecatedMethodCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.InvertEqualsCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.LambdaExpressionsCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ModuleImportsCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.MultiCatchCleanUpCore;
@@ -60,7 +52,6 @@ import org.eclipse.jdt.internal.ui.fix.PatternMatchingForInstanceofCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PlainReplacementCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PrimitiveComparisonCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.PrimitiveRatherThanWrapperCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.PullOutIfFromIfElseCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.RedundantComparatorCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.RedundantComparisonStatementCleanUp;
 import org.eclipse.jdt.internal.ui.fix.RedundantFallingThroughBlockEndCleanUp;
@@ -70,7 +61,6 @@ import org.eclipse.jdt.internal.ui.fix.RedundantSemicolonsCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.RedundantSuperCallCleanUp;
 import org.eclipse.jdt.internal.ui.fix.RenameUnusedVariableCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.ReplaceDeprecatedFieldCleanUpCore;
-import org.eclipse.jdt.internal.ui.fix.ReturnExpressionCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.SimplifyBooleanIfElseCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.StandardComparisonCleanUpCore;
 import org.eclipse.jdt.internal.ui.fix.StaticInnerClassCleanUpCore;
@@ -251,6 +241,7 @@ public final class CleanUpRegistry {
 		add(list, SwitchCleanUpCore::new, CleanUpConstants.USE_SWITCH);
 		add(list, PatternInstanceofToSwitchCleanUpCore::new, CleanUpConstants.USE_SWITCH_FOR_INSTANCEOF_PATTERN);
 		add(list, SwitchExpressionsCleanUpCore::new, CleanUpConstants.CONTROL_STATEMENTS_CONVERT_TO_SWITCH_EXPRESSIONS);
+		add(list, ControlFlowCleanUps::switchArrowRules, CleanUpConstants.CONTROL_STATEMENTS_CONVERT_TO_SWITCH_EXPRESSIONS);
 		add(list, ConvertLoopCleanUpCore::new,
 				CleanUpConstants.CONTROL_STATEMENTS_CONVERT_FOR_LOOP_TO_ENHANCED,
 				CleanUpConstants.CONTROL_STATEMENTS_CONVERT_FOR_LOOP_ONLY_IF_LOOP_VAR_USED);
@@ -259,7 +250,7 @@ public final class CleanUpRegistry {
 				CleanUpConstants.CONTROL_STATEMENTS_CONVERT_FOR_LOOP_ONLY_IF_LOOP_VAR_USED);
 		add(list, HeadlessCleanUps::tryWithResource, CleanUpConstants.TRY_WITH_RESOURCE);
 		add(list, MultiCatchCleanUpCore::new, CleanUpConstants.MULTI_CATCH);
-		add(list, BreakLoopCleanUpCore::new, CleanUpConstants.BREAK_LOOP);
+		add(list, ControlFlowCleanUps::breakLoop, CleanUpConstants.BREAK_LOOP);
 		add(list, ControlFlowCleanUps::unloopedWhile, CleanUpConstants.UNLOOPED_WHILE);
 		add(list, ControlFlowCleanUps::unreachableBlock, CleanUpConstants.UNREACHABLE_BLOCK);
 		add(list, ControlFlowCleanUps::uselessContinue, CleanUpConstants.REMOVE_USELESS_CONTINUE);
@@ -267,21 +258,21 @@ public final class CleanUpRegistry {
 		add(list, ControlFlowCleanUps::reduceIndentation, CleanUpConstants.REDUCE_INDENTATION);
 		add(list, ControlFlowCleanUps::mergeConditionalBlocks, CleanUpConstants.MERGE_CONDITIONAL_BLOCKS);
 		add(list, ControlFlowCleanUps::pullUpAssignment, CleanUpConstants.PULL_UP_ASSIGNMENT);
-		add(list, ControlFlowMergeCleanUpCore::new, CleanUpConstants.CONTROLFLOW_MERGE);
+		add(list, ControlFlowCleanUps::controlFlowMerge, CleanUpConstants.CONTROLFLOW_MERGE);
 		add(list, DoWhileRatherThanWhileCleanUpCore::new, CleanUpConstants.DO_WHILE_RATHER_THAN_WHILE);
 		add(list, ElseIfCleanUpCore::new, CleanUpConstants.ELSE_IF);
-		add(list, EmbeddedIfCleanUpCore::new, CleanUpConstants.RAISE_EMBEDDED_IF);
+		add(list, ControlFlowCleanUps::embeddedIf, CleanUpConstants.RAISE_EMBEDDED_IF);
 		add(list, OneIfRatherThanDuplicateBlocksThatFallThroughCleanUpCore::new,
 				CleanUpConstants.ONE_IF_RATHER_THAN_DUPLICATE_BLOCKS_THAT_FALL_THROUGH);
-		add(list, PullOutIfFromIfElseCleanUpCore::new, CleanUpConstants.PULL_OUT_IF_FROM_IF_ELSE);
+		add(list, ControlFlowCleanUps::pullOutIfFromIfElse, CleanUpConstants.PULL_OUT_IF_FROM_IF_ELSE);
 		add(list, RedundantFallingThroughBlockEndCleanUp::new, CleanUpConstants.REDUNDANT_FALLING_THROUGH_BLOCK_END);
 		add(list, RedundantIfConditionCleanUp::new, CleanUpConstants.REDUNDANT_IF_CONDITION);
 		add(list, SimplifyBooleanIfElseCleanUpCore::new, CleanUpConstants.SIMPLIFY_BOOLEAN_IF_ELSE);
-		add(list, ReturnExpressionCleanUpCore::new, CleanUpConstants.RETURN_EXPRESSION);
+		add(list, ControlFlowCleanUps::returnExpression, CleanUpConstants.RETURN_EXPRESSION);
 		add(list, OverriddenAssignmentCleanUpCore::new,
 				CleanUpConstants.OVERRIDDEN_ASSIGNMENT,
 				CleanUpConstants.OVERRIDDEN_ASSIGNMENT_MOVE_DECL);
-		add(list, ExtractIncrementCleanUpCore::new, CleanUpConstants.EXTRACT_INCREMENT);
+		add(list, ControlFlowCleanUps::extractIncrement, CleanUpConstants.EXTRACT_INCREMENT);
 
 		// Primitives, booleans, expressions, comparisons & strings
 		add(list, ExpressionCleanUps::numberSuffix, CleanUpConstants.NUMBER_SUFFIX);
@@ -306,10 +297,10 @@ public final class CleanUpRegistry {
 		add(list, ExpressionCleanUps::neverParentheses,
 				CleanUpConstants.EXPRESSIONS_USE_PARENTHESES,
 				CleanUpConstants.EXPRESSIONS_USE_PARENTHESES_NEVER);
-		add(list, BitwiseConditionalExpressionCleanupCore::new, CleanUpConstants.CHECK_SIGN_OF_BITWISE_OPERATION);
+		add(list, ExpressionCleanUps::bitwiseConditionalExpression, CleanUpConstants.CHECK_SIGN_OF_BITWISE_OPERATION);
 		add(list, EvaluateNullableCleanUpCore::new, CleanUpConstants.EVALUATE_NULLABLE);
 		add(list, StandardComparisonCleanUpCore::new, CleanUpConstants.STANDARD_COMPARISON);
-		add(list, InvertEqualsCleanUpCore::new, CleanUpConstants.INVERT_EQUALS);
+		add(list, ExpressionCleanUps::invertEquals, CleanUpConstants.INVERT_EQUALS);
 		add(list, ModernizationCleanUps::objectsEquals, CleanUpConstants.USE_OBJECTS_EQUALS);
 		add(list, ModernizationCleanUps::objectsHash, CleanUpConstants.MODERNIZE_HASH);
 		add(list, RedundantComparatorCleanUpCore::new, CleanUpConstants.REDUNDANT_COMPARATOR);
@@ -320,15 +311,16 @@ public final class CleanUpRegistry {
 		add(list, ModernizationCleanUps::useStringIsBlank, CleanUpConstants.USE_STRING_IS_BLANK);
 		add(list, ModernizationCleanUps::stringJoin, CleanUpConstants.JOIN);
 		add(list, PatternCleanUpCore::new, CleanUpConstants.PRECOMPILE_REGEX);
-		add(list, ConstantsForSystemPropertiesCleanUpCore::new,
+		add(list, HeadlessCleanUps::systemPropertyConstants,
 				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY,
-				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_BOXED,
 				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_FILE_ENCODING,
 				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_FILE_SEPARATOR,
 				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_JAVA_RUNTIME_VERSION,
 				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_JAVA_SPECIFICATION_VERSION,
 				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_LINE_SEPARATOR,
 				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_PATH_SEPARATOR);
+		add(list, ModernizationCleanUps::systemPropertyBoolean,
+				CleanUpConstants.CONSTANTS_FOR_SYSTEM_PROPERTY_BOXED);
 		add(list, StringBufferToStringBuilderCleanUpCore::new,
 				CleanUpConstants.STRINGBUFFER_TO_STRINGBUILDER,
 				CleanUpConstants.STRINGBUFFER_TO_STRINGBUILDER_FOR_LOCALS);
@@ -339,7 +331,7 @@ public final class CleanUpRegistry {
 		add(list, ArrayWithCurlyCleanUpCore::new, CleanUpConstants.ARRAY_WITH_CURLY);
 		// Run bulk-operation simplification before collection copy-constructor cleanup.
 		add(list, AddAllCleanUpCore::new, CleanUpConstants.CONTROL_STATEMENTS_USE_ADD_ALL);
-		add(list, CollectionCloningCleanUpCore::new, CleanUpConstants.COLLECTION_CLONING);
+		add(list, ModernizationCleanUps::collectionCloning, CleanUpConstants.COLLECTION_CLONING);
 		add(list, ModernizationCleanUps::useDirectlyMapMethod, CleanUpConstants.USE_DIRECTLY_MAP_METHOD);
 		add(list, ModernizationCleanUps::mapCloning, CleanUpConstants.MAP_CLONING);
 		add(list, InlineDeprecatedMethodCleanUpCore::new, CleanUpConstants.REPLACE_DEPRECATED_CALLS);
